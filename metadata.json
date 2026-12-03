@@ -1,0 +1,6 @@
+{
+  "name": "Calculadora Martingala Pro",
+  "description": "Planificador de estrategia Martingala con zona de riesgo en niveles bajos, zona segura en niveles altos, gestión de perfiles de mesa e instrucciones exactas de fichas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
