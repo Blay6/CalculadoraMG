@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from 'react';
 import {
   animate,
@@ -15,6 +16,7 @@ import {
   useTransform,
   type AnimationPlaybackControls,
 } from 'motion/react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { projectMomentum, rubberBand, SPRING_TACTILE } from '../utils/motionPresets';
 
 interface FluidSliderProps {
@@ -24,6 +26,13 @@ interface FluidSliderProps {
   max: number;
   value: number;
   onChange: (value: number) => void;
+  formatValue?: (value: number) => string;
+  headerRight?: ReactNode;
+  footer?: ReactNode;
+  showPrecisionArrows?: boolean;
+  enableWheel?: boolean;
+  valuePrefix?: string;
+  valueSuffix?: string;
 }
 
 interface VelocitySample {
@@ -40,20 +49,37 @@ export function FluidSlider({
   max,
   value,
   onChange,
+  formatValue = (v) => `${v} niveles`,
+  headerRight,
+  footer,
+  showPrecisionArrows = false,
+  enableWheel = true,
+  valuePrefix,
+  valueSuffix,
 }: FluidSliderProps) {
   const prefersReducedMotion = useReducedMotion();
+  const containerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<AnimationPlaybackControls | null>(null);
   const draggingRef = useRef(false);
   const grabOffsetRef = useRef(0);
   const samplesRef = useRef<VelocitySample[]>([]);
   const lastCommittedRef = useRef(value);
+  const holdTimeoutRef = useRef<number | null>(null);
+  const holdIntervalRef = useRef<number | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
 
   const [trackWidth, setTrackWidth] = useState(0);
   const [isPressed, setIsPressed] = useState(false);
 
   const usableWidth = Math.max(1, trackWidth - THUMB_SIZE);
   const thumbX = useMotionValue(0);
+
+  const clampValue = useCallback(
+    (v: number) => Math.min(max, Math.max(min, Math.round(v))),
+    [min, max]
+  );
 
   const valueToX = useCallback(
     (v: number) => {
@@ -92,6 +118,65 @@ export function FluidSlider({
     return () => observer.disconnect();
   }, []);
 
+  // Mouse wheel ("ruedita") precision adjustment on hover
+  useEffect(() => {
+    if (!enableWheel) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (max <= min) return;
+      // Avoid hijacking horizontal scroll gestures if deltaY is 0
+      const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+      if (delta === 0) return;
+
+      e.preventDefault();
+      const step = delta < 0 ? 1 : -1;
+      const next = clampValue(valueRef.current + step);
+      if (next !== valueRef.current) {
+        lastCommittedRef.current = next;
+        onChange(next);
+      }
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [enableWheel, min, max, clampValue, onChange]);
+
+  const stopHoldRepeat = useCallback(() => {
+    if (holdTimeoutRef.current !== null) {
+      window.clearTimeout(holdTimeoutRef.current);
+      holdTimeoutRef.current = null;
+    }
+    if (holdIntervalRef.current !== null) {
+      window.clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopHoldRepeat, [stopHoldRepeat]);
+
+  const stepBy = useCallback(
+    (delta: number) => {
+      const next = clampValue(valueRef.current + delta);
+      if (next !== valueRef.current) {
+        lastCommittedRef.current = next;
+        onChange(next);
+      }
+    },
+    [clampValue, onChange]
+  );
+
+  const startHoldStep = (delta: number) => {
+    stopHoldRepeat();
+    stepBy(delta);
+    holdTimeoutRef.current = window.setTimeout(() => {
+      holdIntervalRef.current = window.setInterval(() => {
+        stepBy(delta);
+      }, 85);
+    }, 340);
+  };
+
   // Keep thumb synced when external value or track width changes (outside drag)
   useEffect(() => {
     lastCommittedRef.current = value;
@@ -113,7 +198,6 @@ export function FluidSlider({
     const samples = samplesRef.current;
     if (samples.length < 2) return 0;
     const latest = samples[samples.length - 1];
-    // Find sample ~40-90ms prior for stable velocity estimate
     let prev = samples[0];
     for (let i = samples.length - 2; i >= 0; i--) {
       if (latest.t - samples[i].t >= 30) {
@@ -133,7 +217,6 @@ export function FluidSlider({
 
     e.preventDefault();
     track.setPointerCapture(e.pointerId);
-    // Interrupt any running spring immediately from live on-screen position
     animRef.current?.stop();
     draggingRef.current = true;
     setIsPressed(true);
@@ -144,10 +227,8 @@ export function FluidSlider({
     const distFromThumb = pointerInTrack - currentThumbCenter;
 
     if (Math.abs(distFromThumb) <= THUMB_SIZE * 0.9) {
-      // Grabbed the thumb: respect exact grab offset so it never jumps
       grabOffsetRef.current = distFromThumb;
     } else {
-      // Tapped along the track: glide immediately toward tapped level
       grabOffsetRef.current = 0;
       const rawX = Math.min(usableWidth, Math.max(0, pointerInTrack - THUMB_SIZE / 2));
       const nextVal = xToValue(rawX);
@@ -192,7 +273,6 @@ export function FluidSlider({
     const now = performance.now();
     const nextSamples = samplesRef.current;
     nextSamples.push({ x: e.clientX, t: now });
-    // Keep last ~120ms window
     while (nextSamples.length > 8 || (nextSamples.length > 2 && now - nextSamples[0].t > 120)) {
       nextSamples.shift();
     }
@@ -272,7 +352,11 @@ export function FluidSlider({
   };
 
   return (
-    <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 p-3.5 select-none">
+    <div
+      ref={containerRef}
+      title={enableWheel ? 'Usa las flechas o la rueda del mouse para ajustar con precisión' : undefined}
+      className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 p-3.5 select-none"
+    >
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <label
           id={`${id}-label`}
@@ -281,9 +365,98 @@ export function FluidSlider({
         >
           {label}
         </label>
-        <span className="font-mono text-sm font-semibold tabular-nums text-blue-600 dark:text-blue-400">
-          {value} niveles
-        </span>
+
+        {headerRight ? (
+          headerRight
+        ) : showPrecisionArrows ? (
+          <div className="flex items-center gap-1">
+            <motion.button
+              type="button"
+              disabled={value <= min}
+              whileTap={
+                value > min && !prefersReducedMotion ? { scale: 0.92 } : undefined
+              }
+              transition={SPRING_TACTILE}
+              onPointerDown={(e) => {
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                startHoldStep(-1);
+              }}
+              onPointerUp={stopHoldRepeat}
+              onPointerLeave={stopHoldRepeat}
+              onPointerCancel={stopHoldRepeat}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  stepBy(-1);
+                }
+              }}
+              aria-label={`Disminuir ${label.toLowerCase()}`}
+              title="Bajar 1 (mantén presionado para avanzar rápido)"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </motion.button>
+
+            <div className="flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 h-7">
+              {valuePrefix && (
+                <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 select-none">
+                  {valuePrefix}
+                </span>
+              )}
+              <input
+                id={`${id}-number`}
+                type="number"
+                min={min}
+                max={max}
+                step={1}
+                aria-label={label}
+                value={value}
+                onChange={(e) => {
+                  const raw = parseInt(e.target.value, 10);
+                  if (Number.isNaN(raw)) return;
+                  onChange(clampValue(raw));
+                }}
+                className="w-8 bg-transparent text-center font-mono text-xs font-semibold tabular-nums text-blue-600 dark:text-blue-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              />
+              {valueSuffix && (
+                <span className="ml-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 select-none">
+                  {valueSuffix}
+                </span>
+              )}
+            </div>
+
+            <motion.button
+              type="button"
+              disabled={value >= max}
+              whileTap={
+                value < max && !prefersReducedMotion ? { scale: 0.92 } : undefined
+              }
+              transition={SPRING_TACTILE}
+              onPointerDown={(e) => {
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                startHoldStep(1);
+              }}
+              onPointerUp={stopHoldRepeat}
+              onPointerLeave={stopHoldRepeat}
+              onPointerCancel={stopHoldRepeat}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  stepBy(1);
+                }
+              }}
+              aria-label={`Aumentar ${label.toLowerCase()}`}
+              title="Subir 1 (mantén presionado para avanzar rápido)"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </motion.button>
+          </div>
+        ) : (
+          <span className="font-mono text-sm font-semibold tabular-nums text-blue-600 dark:text-blue-400">
+            {formatValue(value)}
+          </span>
+        )}
       </div>
 
       <div
@@ -295,7 +468,7 @@ export function FluidSlider({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        aria-valuetext={`${value} niveles`}
+        aria-valuetext={formatValue(value)}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishDrag(e, false)}
@@ -329,6 +502,8 @@ export function FluidSlider({
         <span>{Math.round((min + max) / 2)}</span>
         <span>{max}</span>
       </div>
+
+      {footer}
     </div>
   );
 }

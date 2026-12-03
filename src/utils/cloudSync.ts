@@ -26,16 +26,30 @@ export function sanitizeStrategyForCloud(
 ): StrategyConfig {
   const source = strategy ?? {};
   const rawMaxLevels = Number(source.maxLevels);
+  const rawStartLevel = Number(source.startLevel);
   const rawX2Presses = Number(source.x2Presses);
+  const maxLevels = Number.isFinite(rawMaxLevels)
+    ? Math.min(50, Math.max(5, Math.round(rawMaxLevels)))
+    : DEFAULT_STRATEGY.maxLevels;
+  const startLevel = Number.isFinite(rawStartLevel)
+    ? Math.min(maxLevels, Math.max(1, Math.round(rawStartLevel)))
+    : DEFAULT_STRATEGY.startLevel;
+
+  const riskBudgetMode =
+    source.riskBudgetMode === 'fit_bet' ? 'fit_bet' : 'cap_levels';
 
   return {
-    maxLevels: Number.isFinite(rawMaxLevels)
-      ? Math.min(50, Math.max(5, Math.round(rawMaxLevels)))
-      : DEFAULT_STRATEGY.maxLevels,
+    maxLevels,
+    startLevel,
     initialBetInput: clampShortString(
       source.initialBetInput,
       DEFAULT_STRATEGY.initialBetInput
     ),
+    maxTotalRiskInput: clampShortString(
+      source.maxTotalRiskInput,
+      DEFAULT_STRATEGY.maxTotalRiskInput
+    ),
+    riskBudgetMode,
     oddsInput: clampShortString(source.oddsInput, DEFAULT_STRATEGY.oddsInput),
     savedCustomOdds: clampShortString(
       source.savedCustomOdds,
@@ -47,10 +61,6 @@ export function sanitizeStrategyForCloud(
       : DEFAULT_STRATEGY.x2Presses,
     twoDozensEnabled: Boolean(source.twoDozensEnabled),
     safeProfitEnabled: Boolean(source.safeProfitEnabled),
-    desiredProfitInput: clampShortString(
-      source.desiredProfitInput,
-      DEFAULT_STRATEGY.desiredProfitInput
-    ),
     coverZeroEnabled: Boolean(source.coverZeroEnabled),
     zeroThresholdInput: clampShortString(
       source.zeroThresholdInput,
@@ -232,6 +242,24 @@ export async function updateCloudProfileHasX2(
   try {
     await updateDoc(doc(db, 'users', uid, 'profiles', profileId), {
       hasX2: Boolean(hasX2),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, profilePath);
+  }
+}
+
+export async function updateCloudProfileName(
+  uid: string,
+  profileId: string,
+  name: string
+): Promise<void> {
+  const safeName = sanitizeProfileName(name);
+  const profilePath = `users/${uid}/profiles/${profileId}`;
+
+  try {
+    await updateDoc(doc(db, 'users', uid, 'profiles', profileId), {
+      name: safeName,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

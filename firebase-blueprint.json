@@ -7,12 +7,27 @@
       "properties": {
         "maxLevels": {
           "type": "integer",
-          "description": "Cantidad de niveles de la progresión (5 a 50)."
+          "description": "Cantidad máxima de niveles de la progresión (5 a 50)."
+        },
+        "startLevel": {
+          "type": "integer",
+          "description": "Nivel inicial desde el cual comienza el cálculo de apuestas (1 a maxLevels)."
         },
         "initialBetInput": {
           "type": "string",
           "maxLength": 32,
           "description": "Texto de apuesta inicial base (ej. '10' o '1k')."
+        },
+        "maxTotalRiskInput": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Dinero máximo total a arriesgar opcional (ej. '' o '50k')."
+        },
+        "riskBudgetMode": {
+          "type": "string",
+          "enum": ["cap_levels", "fit_bet"],
+          "maxLength": 16,
+          "description": "Modo de cálculo con presupuesto: limitar niveles alcanzables o ajustar apuesta base."
         },
         "oddsInput": {
           "type": "string",
@@ -43,7 +58,7 @@
         "desiredProfitInput": {
           "type": "string",
           "maxLength": 32,
-          "description": "Texto de ganancia deseada por ronda."
+          "description": "Campo heredado opcional de ganancia deseada presente en documentos antiguos."
         },
         "coverZeroEnabled": {
           "type": "boolean",
@@ -69,7 +84,6 @@
         "x2Presses",
         "twoDozensEnabled",
         "safeProfitEnabled",
-        "desiredProfitInput",
         "coverZeroEnabled",
         "zeroThresholdInput",
         "zeroPayoutInput"

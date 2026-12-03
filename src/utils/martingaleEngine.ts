@@ -2,6 +2,7 @@ import type {
   CalculatedLevelRow,
   CalculationResult,
   ChipBreakdownItem,
+  RiskBudgetMode,
   RiskZone,
   StrategyConfig,
   TableActionPlan,
@@ -269,6 +270,19 @@ export function solveChipBreakdown(
   return { items, exact: solvedTail };
 }
 
+function buildEmptyAction(): TableActionPlan {
+  return {
+    missingChipsConfig: false,
+    isFirstLevel: false,
+    resetRequired: false,
+    baseOnTablePerPosition: 0,
+    x2Count: 0,
+    addedChips: [],
+    initialOrResetChips: [],
+    exactBreakdown: true,
+  };
+}
+
 function buildTableAction(
   target: number,
   previousTarget: number,
@@ -289,7 +303,7 @@ function buildTableAction(
     };
   }
 
-  // First level: place initial chips directly
+  // First active level: place initial chips directly
   if (previousTarget <= 0) {
     const initial = solveChipBreakdown(target, chipsArray);
     return {
@@ -390,144 +404,179 @@ function buildTableAction(
   };
 }
 
-export function calculateMartingalePlan(
-  config: StrategyConfig,
-  profile: TableProfile
-): CalculationResult {
-  const emptyCounts: Record<RiskZone, number> = {
-    extreme: 0,
-    high: 0,
-    medium: 0,
-    low: 0,
-  };
+interface SimulationParams {
+  startLevel: number;
+  maxLevels: number;
+  baseBet: number;
+  odds: number;
+  x2Presses: number;
+  minChip: number;
+  validChips: number[];
+  hasX2: boolean;
+  soloX2Enabled: boolean;
+  twoDozensEnabled: boolean;
+  safeProfitEnabled: boolean;
+  coverZeroEnabled: boolean;
+  zeroThreshold: number;
+  zeroPayout: number;
+  budgetAmount: number | null;
+  includeTableActions: boolean;
+}
 
-  const initialBet = parseCompactNumber(config.initialBetInput);
-  const odds = config.twoDozensEnabled ? 1.5 : parseFloat(config.oddsInput);
-  const maxLevels = Math.min(50, Math.max(5, Math.round(config.maxLevels || 15)));
-  const x2Presses = Math.min(10, Math.max(1, Math.round(config.x2Presses || 1)));
+interface SimulationOutput {
+  activeRows: CalculatedLevelRow[];
+  finalTotalRisk: number;
+  overflowedAtLevel: number | null;
+}
 
-  if (!Number.isFinite(initialBet) || initialBet <= 0) {
-    return {
-      rows: [],
-      summary: null,
-      validationError: 'Ingresa una apuesta inicial válida mayor que 0 (ej. 10, 500 o 1k).',
-      warningMessage: null,
-      zoneCounts: emptyCounts,
-    };
-  }
+function simulateActiveProgression(params: SimulationParams): SimulationOutput {
+  const {
+    startLevel,
+    maxLevels,
+    baseBet,
+    odds,
+    x2Presses,
+    minChip,
+    validChips,
+    hasX2,
+    soloX2Enabled,
+    twoDozensEnabled,
+    safeProfitEnabled,
+    coverZeroEnabled,
+    zeroThreshold,
+    zeroPayout,
+    budgetAmount,
+    includeTableActions,
+  } = params;
 
-  if (!Number.isFinite(odds) || odds <= 1) {
-    return {
-      rows: [],
-      summary: null,
-      validationError: 'La cuota debe ser un número mayor a 1.0 (ej. 2.0 o 1.5).',
-      warningMessage: null,
-      zoneCounts: emptyCounts,
-    };
-  }
-
-  let desiredProfit = NaN;
-  if (config.safeProfitEnabled) {
-    desiredProfit = parseCompactNumber(config.desiredProfitInput);
-    if (!Number.isFinite(desiredProfit) || desiredProfit <= 0) {
-      return {
-        rows: [],
-        summary: null,
-        validationError: 'En Modo Ganancia Segura, ingresa una ganancia deseada mayor que 0.',
-        warningMessage: null,
-        zoneCounts: emptyCounts,
-      };
-    }
-  }
-
-  let zeroThreshold = NaN;
-  let zeroPayout = NaN;
-  if (config.coverZeroEnabled) {
-    zeroThreshold = parseCompactNumber(config.zeroThresholdInput);
-    zeroPayout = parseFloat(config.zeroPayoutInput);
-    if (!Number.isFinite(zeroThreshold) || zeroThreshold <= 0) {
-      return {
-        rows: [],
-        summary: null,
-        validationError: 'En Cubrir el Cero, indica un umbral de pérdida válido mayor que 0.',
-        warningMessage: null,
-        zoneCounts: emptyCounts,
-      };
-    }
-    if (!Number.isFinite(zeroPayout) || zeroPayout <= 0) {
-      return {
-        rows: [],
-        summary: null,
-        validationError: 'En Cubrir el Cero, el pago del Cero (1 a X) debe ser mayor que 0.',
-        warningMessage: null,
-        zoneCounts: emptyCounts,
-      };
-    }
-  }
-
-  const validChips = profile.chips
-    .filter((c) => Number.isFinite(c) && c > 0)
-    .sort((a, b) => a - b);
-  const minChip = validChips.length > 0 ? validChips[0] : 1;
-
-  const rows: CalculatedLevelRow[] = [];
-  const zoneCounts: Record<RiskZone, number> = {
-    extreme: 0,
-    high: 0,
-    medium: 0,
-    low: 0,
-  };
-
+  const activeRows: CalculatedLevelRow[] = [];
   let accumulatedLoss = 0;
   let previousBetPerPosition = 0;
   let previousTotalBet = 0;
-  let warningMessage: string | null = null;
+  let overflowedAtLevel: number | null = null;
+  let finalTotalRisk = 0;
 
-  for (let level = 1; level <= maxLevels; level++) {
+  for (let level = startLevel; level <= maxLevels; level++) {
+    const stepIndex = level - startLevel + 1;
+
     // Zero coverage ONLY runs when explicitly activated by the user
     let zeroBet = 0;
-    if (
-      config.coverZeroEnabled &&
-      accumulatedLoss >= zeroThreshold - EPSILON
-    ) {
+    if (coverZeroEnabled && accumulatedLoss >= zeroThreshold - EPSILON) {
       const rawZeroBet = accumulatedLoss / zeroPayout;
       zeroBet = roundUpToMinChip(rawZeroBet, minChip);
     }
 
-    let rawBet: number;
-    if (config.soloX2Enabled && level > 1) {
-      rawBet = previousTotalBet * Math.pow(2, x2Presses);
-    } else if (level === 1 && !config.safeProfitEnabled && zeroBet === 0) {
-      rawBet = initialBet;
+    let totalBet: number;
+    let betPerPosition: number;
+
+    if (soloX2Enabled && stepIndex > 1) {
+      const rawBet = previousTotalBet * Math.pow(2, x2Presses);
+      if (!Number.isFinite(rawBet) || rawBet > 1e100) {
+        overflowedAtLevel = level;
+        break;
+      }
+      totalBet = roundUpToMinChip(rawBet, minChip);
+      betPerPosition = totalBet;
+      if (twoDozensEnabled) {
+        betPerPosition = roundUpToMinChip(totalBet / 2, minChip);
+        totalBet = roundPrecision(betPerPosition * 2);
+      }
+    } else if (stepIndex === 1 && zeroBet === 0) {
+      // First active level ALWAYS starts from Apuesta inicial base (never minChip)
+      if (!Number.isFinite(baseBet) || baseBet > 1e100) {
+        overflowedAtLevel = level;
+        break;
+      }
+      totalBet = roundUpToMinChip(baseBet, minChip);
+      betPerPosition = totalBet;
+      if (twoDozensEnabled) {
+        betPerPosition = roundUpToMinChip(totalBet / 2, minChip);
+        totalBet = roundPrecision(betPerPosition * 2);
+      }
+    } else if (safeProfitEnabled) {
+      // Safe Profit Mode on recovery levels: recover accumulatedLoss + zeroBet with strictly positive profit (> 0)
+      const breakEvenRaw = (accumulatedLoss + zeroBet) / (odds - 1);
+      if (!Number.isFinite(breakEvenRaw) || breakEvenRaw > 1e100) {
+        overflowedAtLevel = level;
+        break;
+      }
+      const stepUnit = minChip > 0 ? minChip : 0.01;
+      if (twoDozensEnabled) {
+        const breakEvenPerPosition = breakEvenRaw / 2;
+        const stepsPerPos =
+          minChip > 0
+            ? Math.max(1, Math.floor(breakEvenPerPosition / minChip + EPSILON) + 1)
+            : 1;
+        betPerPosition =
+          minChip > 0
+            ? roundPrecision(stepsPerPos * minChip)
+            : roundPrecision(breakEvenPerPosition + stepUnit);
+        totalBet = roundPrecision(betPerPosition * 2);
+        let guard = 0;
+        while (
+          guard < 8 &&
+          roundPrecision(totalBet * (odds - 1) - accumulatedLoss - zeroBet) <= 0
+        ) {
+          const nextBetPerPos = roundPrecision(betPerPosition + stepUnit);
+          if (nextBetPerPos <= betPerPosition) break;
+          betPerPosition = nextBetPerPos;
+          totalBet = roundPrecision(betPerPosition * 2);
+          guard += 1;
+        }
+      } else {
+        const steps =
+          minChip > 0
+            ? Math.max(1, Math.floor(breakEvenRaw / minChip + EPSILON) + 1)
+            : 1;
+        totalBet =
+          minChip > 0
+            ? roundPrecision(steps * minChip)
+            : roundPrecision(breakEvenRaw + stepUnit);
+        let guard = 0;
+        while (
+          guard < 8 &&
+          roundPrecision(totalBet * (odds - 1) - accumulatedLoss - zeroBet) <= 0
+        ) {
+          const nextTotalBet = roundPrecision(totalBet + stepUnit);
+          if (nextTotalBet <= totalBet) break;
+          totalBet = nextTotalBet;
+          guard += 1;
+        }
+        betPerPosition = totalBet;
+      }
     } else {
-      const targetProfit = config.safeProfitEnabled
-        ? desiredProfit
-        : initialBet * (odds - 1);
-      rawBet = (accumulatedLoss + zeroBet + targetProfit) / (odds - 1);
-    }
-
-    if (!Number.isFinite(rawBet) || rawBet > 1e100) {
-      warningMessage = `Se detuvo el cálculo en el nivel N${level - 1} al superar el límite numérico manejable.`;
-      break;
-    }
-
-    let totalBet = roundUpToMinChip(rawBet, minChip);
-    let betPerPosition = totalBet;
-
-    if (config.twoDozensEnabled) {
-      betPerPosition = roundUpToMinChip(totalBet / 2, minChip);
-      totalBet = roundPrecision(betPerPosition * 2);
+      const targetProfit = baseBet * (odds - 1);
+      const rawBet = (accumulatedLoss + zeroBet + targetProfit) / (odds - 1);
+      if (!Number.isFinite(rawBet) || rawBet > 1e100) {
+        overflowedAtLevel = level;
+        break;
+      }
+      totalBet = roundUpToMinChip(rawBet, minChip);
+      betPerPosition = totalBet;
+      if (twoDozensEnabled) {
+        betPerPosition = roundUpToMinChip(totalBet / 2, minChip);
+        totalBet = roundPrecision(betPerPosition * 2);
+      }
     }
 
     const totalRisk = roundPrecision(accumulatedLoss + totalBet + zeroBet);
     const grossProfit = totalBet * (odds - 1);
     const netProfit = roundPrecision(grossProfit - accumulatedLoss - zeroBet);
+    finalTotalRisk = totalRisk;
 
-    const forcedX2 = config.soloX2Enabled && level > 1 ? x2Presses : null;
+    if (!includeTableActions) {
+      // Lightweight pass for binary search optimization
+      accumulatedLoss = roundPrecision(accumulatedLoss + totalBet + zeroBet);
+      previousBetPerPosition = betPerPosition;
+      previousTotalBet = totalBet;
+      continue;
+    }
+
+    const forcedX2 = soloX2Enabled && stepIndex > 1 ? x2Presses : null;
     const action = buildTableAction(
       betPerPosition,
       previousBetPerPosition,
-      profile.hasX2,
+      hasX2,
       validChips,
       forcedX2
     );
@@ -538,7 +587,7 @@ export function calculateMartingalePlan(
         : [];
 
     let twoDozensGuide: TwoDozensGuide | null = null;
-    if (config.twoDozensEnabled) {
+    if (twoDozensEnabled) {
       const basePerDozen =
         action.isFirstLevel || action.resetRequired
           ? 0
@@ -556,16 +605,23 @@ export function calculateMartingalePlan(
         missingPerDozen,
         afterFirstDozen,
         afterSecondDozen,
-        noExtraChipsNeeded: missingPerDozen <= 0.0001 && !action.isFirstLevel && !action.resetRequired,
+        noExtraChipsNeeded:
+          missingPerDozen <= 0.0001 &&
+          !action.isFirstLevel &&
+          !action.resetRequired,
       };
     }
 
     const zone = getInvertedRiskZone(level, maxLevels);
-    zoneCounts[zone] += 1;
+    const exceedsBudget =
+      budgetAmount !== null && totalRisk > budgetAmount + EPSILON;
 
-    rows.push({
+    activeRows.push({
       level,
       zone,
+      isSkipped: false,
+      isStartLevel: stepIndex === 1,
+      exceedsBudget,
       betPerPosition,
       totalBet,
       zeroBet,
@@ -582,30 +638,301 @@ export function calculateMartingalePlan(
     previousTotalBet = totalBet;
   }
 
-  if (rows.length === 0) {
+  return {
+    activeRows,
+    finalTotalRisk,
+    overflowedAtLevel,
+  };
+}
+
+export function calculateMartingalePlan(
+  config: StrategyConfig,
+  profile: TableProfile
+): CalculationResult {
+  const emptyCounts: Record<RiskZone, number> = {
+    extreme: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+  };
+
+  const maxLevels = Math.min(50, Math.max(5, Math.round(config.maxLevels || 15)));
+  const startLevel = Math.min(
+    maxLevels,
+    Math.max(1, Math.round(config.startLevel || 1))
+  );
+  const x2Presses = Math.min(10, Math.max(1, Math.round(config.x2Presses || 1)));
+  const odds = config.twoDozensEnabled ? 1.5 : parseFloat(config.oddsInput);
+  const budgetMode: RiskBudgetMode =
+    config.riskBudgetMode === 'fit_bet' ? 'fit_bet' : 'cap_levels';
+
+  const trimmedBudget = (config.maxTotalRiskInput ?? '').trim();
+  let budgetAmount: number | null = null;
+  if (trimmedBudget !== '') {
+    const parsedBudget = parseCompactNumber(trimmedBudget);
+    if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+      return {
+        rows: [],
+        summary: null,
+        validationError:
+          'El dinero total a arriesgar debe ser un número mayor que 0 (ej. 5k o 50k), o déjalo vacío para sin límite.',
+        warningMessage: null,
+        zoneCounts: emptyCounts,
+      };
+    }
+    budgetAmount = parsedBudget;
+  }
+
+  const isAutoFitBet = budgetAmount !== null && budgetMode === 'fit_bet';
+  const initialBet = parseCompactNumber(config.initialBetInput);
+
+  if (!isAutoFitBet && (!Number.isFinite(initialBet) || initialBet <= 0)) {
     return {
       rows: [],
       summary: null,
-      validationError: 'No se pudieron calcular niveles con los parámetros ingresados.',
+      validationError:
+        'Ingresa una apuesta inicial válida mayor que 0 (ej. 10, 500 o 1k).',
+      warningMessage: null,
+      zoneCounts: emptyCounts,
+    };
+  }
+
+  if (!Number.isFinite(odds) || odds <= 1) {
+    return {
+      rows: [],
+      summary: null,
+      validationError:
+        'La cuota debe ser un número mayor a 1.0 (ej. 2.0 o 1.5).',
+      warningMessage: null,
+      zoneCounts: emptyCounts,
+    };
+  }
+
+
+  let zeroThreshold = NaN;
+  let zeroPayout = NaN;
+  if (config.coverZeroEnabled) {
+    zeroThreshold = parseCompactNumber(config.zeroThresholdInput);
+    zeroPayout = parseFloat(config.zeroPayoutInput);
+    if (!Number.isFinite(zeroThreshold) || zeroThreshold <= 0) {
+      return {
+        rows: [],
+        summary: null,
+        validationError:
+          'En Cubrir el Cero, indica un umbral de pérdida válido mayor que 0.',
+        warningMessage: null,
+        zoneCounts: emptyCounts,
+      };
+    }
+    if (!Number.isFinite(zeroPayout) || zeroPayout <= 0) {
+      return {
+        rows: [],
+        summary: null,
+        validationError:
+          'En Cubrir el Cero, el pago del Cero (1 a X) debe ser mayor que 0.',
+        warningMessage: null,
+        zoneCounts: emptyCounts,
+      };
+    }
+  }
+
+  const validChips = profile.chips
+    .filter((c) => Number.isFinite(c) && c > 0)
+    .sort((a, b) => a - b);
+  const minChip = validChips.length > 0 ? validChips[0] : 1;
+
+  let effectiveBaseBet = Number.isFinite(initialBet) && initialBet > 0 ? initialBet : minChip;
+  let calculatedBaseBet: number | null = null;
+  let warningMessage: string | null = null;
+
+  // Auto-calculate optimal base bet when budget is active in "fit_bet" mode
+  if (isAutoFitBet && budgetAmount !== null) {
+    const betStep = config.twoDozensEnabled ? roundPrecision(minChip * 2) : minChip;
+    const baseSimArgs: Omit<SimulationParams, 'baseBet' | 'includeTableActions'> = {
+      startLevel,
+      maxLevels,
+      odds,
+      x2Presses,
+      minChip,
+      validChips,
+      hasX2: profile.hasX2,
+      soloX2Enabled: config.soloX2Enabled,
+      twoDozensEnabled: config.twoDozensEnabled,
+      safeProfitEnabled: config.safeProfitEnabled,
+      coverZeroEnabled: config.coverZeroEnabled,
+      zeroThreshold,
+      zeroPayout,
+      budgetAmount,
+    };
+
+    const maxSteps = Math.max(1, Math.floor(budgetAmount / betStep));
+    const minCheck = simulateActiveProgression({
+      ...baseSimArgs,
+      baseBet: betStep,
+      includeTableActions: false,
+    });
+
+    if (
+      minCheck.overflowedAtLevel !== null ||
+      minCheck.finalTotalRisk > budgetAmount + EPSILON
+    ) {
+      effectiveBaseBet = betStep;
+      calculatedBaseBet = betStep;
+      warningMessage = `Con la ficha mínima (${formatCompactNumber(minChip)}), el presupuesto de ${formatCompactNumber(budgetAmount)} no alcanza para cubrir los ${maxLevels - startLevel + 1} niveles (N${startLevel}–N${maxLevels}). Los niveles que exceden el límite se marcan en alerta.`;
+    } else {
+      let lo = 1;
+      let hi = maxSteps;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi + 1) / 2);
+        const candidateBet = roundPrecision(mid * betStep);
+        const sim = simulateActiveProgression({
+          ...baseSimArgs,
+          baseBet: candidateBet,
+          includeTableActions: false,
+        });
+        if (
+          sim.overflowedAtLevel === null &&
+          sim.finalTotalRisk <= budgetAmount + EPSILON
+        ) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+
+      effectiveBaseBet = roundPrecision(lo * betStep);
+      calculatedBaseBet = effectiveBaseBet;
+    }
+  }
+
+  // Build skipped rows before startLevel (N1 .. N{startLevel - 1})
+  const rows: CalculatedLevelRow[] = [];
+  const zoneCounts: Record<RiskZone, number> = {
+    extreme: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+  };
+
+  for (let level = 1; level < startLevel; level++) {
+    const zone = getInvertedRiskZone(level, maxLevels);
+    zoneCounts[zone] += 1;
+    rows.push({
+      level,
+      zone,
+      isSkipped: true,
+      isStartLevel: false,
+      exceedsBudget: false,
+      betPerPosition: 0,
+      totalBet: 0,
+      zeroBet: 0,
+      zeroChips: [],
+      accumulatedLoss: 0,
+      totalRisk: 0,
+      netProfit: 0,
+      action: buildEmptyAction(),
+      twoDozensGuide: null,
+    });
+  }
+
+  // Run full simulation for active range (startLevel .. maxLevels)
+  const simResult = simulateActiveProgression({
+    startLevel,
+    maxLevels,
+    baseBet: effectiveBaseBet,
+    odds,
+    x2Presses,
+    minChip,
+    validChips,
+    hasX2: profile.hasX2,
+    soloX2Enabled: config.soloX2Enabled,
+    twoDozensEnabled: config.twoDozensEnabled,
+    safeProfitEnabled: config.safeProfitEnabled,
+    coverZeroEnabled: config.coverZeroEnabled,
+    zeroThreshold,
+    zeroPayout,
+    budgetAmount,
+    includeTableActions: true,
+  });
+
+  if (simResult.overflowedAtLevel !== null && !warningMessage) {
+    warningMessage = `Se detuvo el cálculo en el nivel N${simResult.overflowedAtLevel - 1} al superar el límite numérico manejable.`;
+  }
+
+  for (const activeRow of simResult.activeRows) {
+    zoneCounts[activeRow.zone] += 1;
+    rows.push(activeRow);
+  }
+
+  const activeRows = simResult.activeRows;
+  if (activeRows.length === 0) {
+    return {
+      rows: [],
+      summary: null,
+      validationError:
+        'No se pudieron calcular niveles con los parámetros ingresados.',
       warningMessage,
       zoneCounts,
     };
   }
 
-  const firstRow = rows[0];
-  const lastRow = rows[rows.length - 1];
+  const firstActiveRow = activeRows[0];
+  const lastActiveRow = activeRows[activeRows.length - 1];
+
+  const withinBudgetRows =
+    budgetAmount !== null
+      ? activeRows.filter((r) => !r.exceedsBudget)
+      : activeRows;
+
+  const summaryLastRow =
+    budgetAmount !== null && withinBudgetRows.length > 0
+      ? withinBudgetRows[withinBudgetRows.length - 1]
+      : lastActiveRow;
+
+  const lastAffordableLevel =
+    budgetAmount !== null
+      ? withinBudgetRows.length > 0
+        ? withinBudgetRows[withinBudgetRows.length - 1].level
+        : null
+      : lastActiveRow.level;
+
+  const budgetRemaining =
+    budgetAmount !== null
+      ? withinBudgetRows.length > 0
+        ? roundPrecision(budgetAmount - summaryLastRow.totalRisk)
+        : roundPrecision(budgetAmount - firstActiveRow.totalRisk)
+      : null;
+
+  if (
+    budgetAmount !== null &&
+    budgetMode === 'cap_levels' &&
+    withinBudgetRows.length === 0 &&
+    !warningMessage
+  ) {
+    warningMessage = `Tu apuesta inicial (${formatCompactNumber(firstActiveRow.totalBet)}) supera el capital total a arriesgar (${formatCompactNumber(budgetAmount)}). Reduce la apuesta base o cambia al modo «Ajustar apuesta base».`;
+  }
+
   const capitalMultiple =
-    firstRow.totalBet > 0
-      ? Math.round((lastRow.totalRisk / firstRow.totalBet) * 10) / 10
+    firstActiveRow.totalBet > 0
+      ? Math.round((summaryLastRow.totalRisk / firstActiveRow.totalBet) * 10) / 10
       : 0;
 
   return {
     rows,
     summary: {
-      firstBet: firstRow.totalBet,
-      lastBet: lastRow.totalBet,
-      maxTotalRisk: lastRow.totalRisk,
+      firstBet: firstActiveRow.totalBet,
+      lastBet: summaryLastRow.totalBet,
+      maxTotalRisk: summaryLastRow.totalRisk,
       capitalMultiple,
+      startLevel,
+      endLevel: lastActiveRow.level,
+      activeLevelCount: activeRows.length,
+      budgetAmount,
+      budgetMode,
+      withinBudgetCount: withinBudgetRows.length,
+      lastAffordableLevel,
+      budgetRemaining,
+      calculatedBaseBet: isAutoFitBet ? firstActiveRow.totalBet : calculatedBaseBet,
     },
     validationError: null,
     warningMessage,

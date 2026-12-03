@@ -33,6 +33,7 @@ export default function App() {
     clearSyncError,
     handleSelectProfile,
     handleCreateProfile,
+    handleRenameProfile,
     handleDeleteProfile,
     handleAddChip,
     handleRemoveChip,
@@ -63,15 +64,27 @@ export default function App() {
     [strategy, currentProfile]
   );
 
-  // Clear active row highlight if it exceeds calculated levels
+  // Clear active row highlight if it exceeds calculated levels or becomes skipped
   useEffect(() => {
     if (
       activeLevel !== null &&
-      !calculationResult.rows.some((r) => r.level === activeLevel)
+      !calculationResult.rows.some(
+        (r) => r.level === activeLevel && !r.isSkipped
+      )
     ) {
       setActiveLevel(null);
     }
   }, [activeLevel, calculationResult.rows]);
+
+  // Reset zone filter if active zone has zero rows after changing startLevel
+  useEffect(() => {
+    if (
+      zoneFilter !== 'all' &&
+      calculationResult.zoneCounts[zoneFilter] === 0
+    ) {
+      setZoneFilter('all');
+    }
+  }, [zoneFilter, calculationResult.zoneCounts]);
 
   const handleToggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -94,15 +107,27 @@ export default function App() {
     if (syncError) clearSyncError();
   };
 
+  const handleSelectStartLevel = (level: number) => {
+    const clamped = Math.min(
+      strategy.maxLevels,
+      Math.max(1, Math.round(level))
+    );
+    const nextStart =
+      clamped === strategy.startLevel && strategy.startLevel > 1 ? 1 : clamped;
+    handleUpdateStrategy({ startLevel: nextStart });
+  };
+
   const sidebarSharedProps = {
     profiles,
     currentProfileName,
     currentProfile,
     strategy,
+    calculatedBaseBet: calculationResult.summary?.calculatedBaseBet ?? null,
     syncStatus,
     isCloudLoading,
     onSelectProfile: handleSelectProfile,
     onCreateProfile: handleCreateProfile,
+    onRenameProfile: handleRenameProfile,
     onDeleteProfile: handleDeleteProfile,
     onAddChip: handleAddChip,
     onRemoveChip: handleRemoveChip,
@@ -171,6 +196,8 @@ export default function App() {
               activeLevel={activeLevel}
               onToggleActiveLevel={handleToggleActiveLevel}
               onClearActiveLevel={() => setActiveLevel(null)}
+              onSelectStartLevel={handleSelectStartLevel}
+              onResetStartLevel={() => handleUpdateStrategy({ startLevel: 1 })}
             />
           </div>
         </div>

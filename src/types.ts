@@ -4,6 +4,8 @@ export type ThemeMode = 'light' | 'dark';
 
 export type SyncStatus = 'local' | 'loading' | 'synced' | 'saving' | 'error';
 
+export type RiskBudgetMode = 'cap_levels' | 'fit_bet';
+
 export interface TableProfile {
   chips: number[];
   hasX2: boolean;
@@ -13,14 +15,16 @@ export type ProfilesMap = Record<string, TableProfile>;
 
 export interface StrategyConfig {
   maxLevels: number;
+  startLevel: number;
   initialBetInput: string;
+  maxTotalRiskInput: string;
+  riskBudgetMode: RiskBudgetMode;
   oddsInput: string;
   savedCustomOdds: string;
   soloX2Enabled: boolean;
   x2Presses: number;
   twoDozensEnabled: boolean;
   safeProfitEnabled: boolean;
-  desiredProfitInput: string;
   coverZeroEnabled: boolean;
   zeroThresholdInput: string;
   zeroPayoutInput: string;
@@ -53,6 +57,9 @@ export interface TwoDozensGuide {
 export interface CalculatedLevelRow {
   level: number;
   zone: RiskZone;
+  isSkipped: boolean;
+  isStartLevel: boolean;
+  exceedsBudget: boolean;
   betPerPosition: number;
   totalBet: number;
   zeroBet: number;
@@ -69,6 +76,15 @@ export interface PlanSummary {
   lastBet: number;
   maxTotalRisk: number;
   capitalMultiple: number;
+  startLevel: number;
+  endLevel: number;
+  activeLevelCount: number;
+  budgetAmount: number | null;
+  budgetMode: RiskBudgetMode;
+  withinBudgetCount: number;
+  lastAffordableLevel: number | null;
+  budgetRemaining: number | null;
+  calculatedBaseBet: number | null;
 }
 
 export interface CalculationResult {

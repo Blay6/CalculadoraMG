@@ -31,6 +31,7 @@ import {
   selectCloudProfile,
   updateCloudProfileChips,
   updateCloudProfileHasX2,
+  updateCloudProfileName,
   updateCloudStrategy,
 } from '../utils/cloudSync';
 import {
@@ -99,37 +100,46 @@ export function useSessionPersistence(
   }));
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [fatalError, setFatalError] = useState<Error | null>(null);
+  const [cloudFallbackActive, setCloudFallbackActive] = useState(false);
+
+  const effectiveCloudMode = isCloudMode && !cloudFallbackActive;
 
   const bootstrappingUidRef = useRef<string | null>(null);
   const strategyDebounceRef = useRef<number | null>(null);
   const pendingStrategyDirtyRef = useRef<boolean>(false);
   const cloudSessionReadyRef = useRef<boolean>(false);
   const cloudProfilesReadyRef = useRef<boolean>(false);
+  const cloudProfilesListRef = useRef<CloudProfileRecord[]>([]);
+  const cloudActiveProfileIdRef = useRef<string>(DEFAULT_CLOUD_PROFILE_ID);
+  const cloudStrategyRef = useRef<StrategyConfig>(cloudStrategy);
 
-  // Throw fatal Firestore permission errors into ErrorBoundary cleanly
-  if (fatalError) {
-    throw fatalError;
-  }
+  cloudProfilesListRef.current = cloudProfilesList;
+  cloudActiveProfileIdRef.current = cloudActiveProfileId;
+  cloudStrategyRef.current = cloudStrategy;
 
-  // Persist local state only while operating in local (anonymous) mode
+  // Reset fallback when authentication session changes (e.g., sign out / sign in)
   useEffect(() => {
-    if (authStatus === 'anonymous') {
+    setCloudFallbackActive(false);
+  }, [authStatus, user?.uid]);
+
+  // Persist local state in anonymous mode or when operating in local fallback mode
+  useEffect(() => {
+    if (authStatus === 'anonymous' || cloudFallbackActive) {
       saveProfiles(localProfiles);
     }
-  }, [authStatus, localProfiles]);
+  }, [authStatus, cloudFallbackActive, localProfiles]);
 
   useEffect(() => {
-    if (authStatus === 'anonymous') {
+    if (authStatus === 'anonymous' || cloudFallbackActive) {
       saveCurrentProfileName(localCurrentProfileName);
     }
-  }, [authStatus, localCurrentProfileName]);
+  }, [authStatus, cloudFallbackActive, localCurrentProfileName]);
 
   useEffect(() => {
-    if (authStatus === 'anonymous') {
+    if (authStatus === 'anonymous' || cloudFallbackActive) {
       saveStrategyConfig(localStrategy);
     }
-  }, [authStatus, localStrategy]);
+  }, [authStatus, cloudFallbackActive, localStrategy]);
 
   // Clear pending strategy debounce helper
   const clearStrategyDebounce = useCallback(() => {
@@ -139,20 +149,70 @@ export function useSessionPersistence(
     }
   }, []);
 
-  // Subscribe to Firestore strictly when authenticated
+  const activateLocalFallback = useCallback(
+    (err: unknown, fallbackMessage: string) => {
+      clearStrategyDebounce();
+      pendingStrategyDirtyRef.current = false;
+
+      // Preserve any already-loaded cloud data in local state so the user never loses context
+      const loadedProfiles = cloudProfilesListRef.current;
+      if (cloudProfilesReadyRef.current && loadedProfiles.length > 0) {
+        const snapshotMap: ProfilesMap = {};
+        for (const item of loadedProfiles) {
+          snapshotMap[item.name] = {
+            chips: item.chips,
+            hasX2: item.hasX2,
+          };
+        }
+        const activeRecord =
+          loadedProfiles.find((p) => p.id === cloudActiveProfileIdRef.current) ??
+          loadedProfiles[0];
+        setLocalProfiles(snapshotMap);
+        if (activeRecord) {
+          setLocalCurrentProfileName(activeRecord.name);
+        }
+      }
+
+      if (cloudSessionReadyRef.current) {
+        setLocalStrategy(cloudStrategyRef.current);
+      }
+
+      const messageText = err instanceof Error ? err.message : String(err ?? '');
+      let userMessage = `${fallbackMessage} Puedes continuar trabajando localmente; tus cambios se guardarán en este dispositivo.`;
+      if (messageText.includes('Quota exceeded')) {
+        userMessage =
+          'Se alcanzó el límite diario de la base de datos. Puedes continuar trabajando localmente; tus cambios se guardarán en este dispositivo.';
+      } else if (
+        messageText.includes('Missing or insufficient permissions') ||
+        messageText.includes('permission-denied')
+      ) {
+        userMessage =
+          'No se pudo sincronizar con la nube por un error de permisos. Puedes continuar trabajando localmente; tus cambios se guardarán en este dispositivo.';
+      }
+
+      setCloudFallbackActive(true);
+      setSyncStatus('error');
+      setSyncError(userMessage);
+    },
+    [clearStrategyDebounce]
+  );
+
+  // Subscribe to Firestore strictly when authenticated and not in local fallback mode
   useEffect(() => {
     clearStrategyDebounce();
     pendingStrategyDirtyRef.current = false;
     cloudSessionReadyRef.current = false;
     cloudProfilesReadyRef.current = false;
 
-    if (!isCloudMode || !user) {
+    if (!effectiveCloudMode || !user) {
       bootstrappingUidRef.current = null;
-      setCloudProfilesList([]);
-      setCloudActiveProfileId(DEFAULT_CLOUD_PROFILE_ID);
-      setCloudStrategy({ ...DEFAULT_STRATEGY });
-      setSyncError(null);
-      setSyncStatus(authStatus === 'loading' ? 'loading' : 'local');
+      if (!isCloudMode) {
+        setCloudProfilesList([]);
+        setCloudActiveProfileId(DEFAULT_CLOUD_PROFILE_ID);
+        setCloudStrategy({ ...DEFAULT_STRATEGY });
+        setSyncError(null);
+        setSyncStatus(authStatus === 'loading' ? 'loading' : 'local');
+      }
       return;
     }
 
@@ -177,13 +237,10 @@ export function useSessionPersistence(
             bootstrappingUidRef.current = uid;
             void bootstrapUserCloudSession(uid).catch((err) => {
               bootstrappingUidRef.current = null;
-              setSyncStatus('error');
-              setSyncError(
-                'No se pudo inicializar tu perfil en la nube. Intenta recargar.'
+              activateLocalFallback(
+                err,
+                'No se pudo inicializar tu perfil en la nube.'
               );
-              if (err instanceof Error) {
-                setFatalError(err);
-              }
             });
           }
           return;
@@ -204,13 +261,13 @@ export function useSessionPersistence(
         markSyncedIfReady();
       },
       (error) => {
-        setSyncStatus('error');
         try {
           handleFirestoreError(error, OperationType.GET, userDocPath);
         } catch (wrapped) {
-          if (wrapped instanceof Error) {
-            setFatalError(wrapped);
-          }
+          activateLocalFallback(
+            wrapped,
+            'No se pudo cargar tu sesión desde la nube.'
+          );
         }
       }
     );
@@ -249,13 +306,13 @@ export function useSessionPersistence(
         markSyncedIfReady();
       },
       (error) => {
-        setSyncStatus('error');
         try {
           handleFirestoreError(error, OperationType.LIST, profilesColPath);
         } catch (wrapped) {
-          if (wrapped instanceof Error) {
-            setFatalError(wrapped);
-          }
+          activateLocalFallback(
+            wrapped,
+            'No se pudieron cargar tus perfiles desde la nube.'
+          );
         }
       }
     );
@@ -265,7 +322,14 @@ export function useSessionPersistence(
       unsubscribeUser();
       unsubscribeProfiles();
     };
-  }, [authStatus, clearStrategyDebounce, isCloudMode, user]);
+  }, [
+    activateLocalFallback,
+    authStatus,
+    clearStrategyDebounce,
+    effectiveCloudMode,
+    isCloudMode,
+    user,
+  ]);
 
   // Build ProfilesMap & active profile resolution cleanly for both modes
   const cloudProfilesMap = useMemo<ProfilesMap>(() => {
@@ -290,21 +354,21 @@ export function useSessionPersistence(
     );
   }, [cloudActiveProfileId, cloudProfilesList]);
 
-  const profiles = isCloudMode ? cloudProfilesMap : localProfiles;
+  const profiles = effectiveCloudMode ? cloudProfilesMap : localProfiles;
 
-  const resolvedProfileName = isCloudMode
+  const resolvedProfileName = effectiveCloudMode
     ? activeCloudRecord?.name ?? DEFAULT_CLOUD_PROFILE_NAME
     : localProfiles[localCurrentProfileName]
       ? localCurrentProfileName
       : Object.keys(localProfiles)[0] ?? DEFAULT_CLOUD_PROFILE_NAME;
 
-  const currentProfile: TableProfile = isCloudMode
+  const currentProfile: TableProfile = effectiveCloudMode
     ? activeCloudRecord
       ? { chips: activeCloudRecord.chips, hasX2: activeCloudRecord.hasX2 }
       : FALLBACK_PROFILE
     : localProfiles[resolvedProfileName] ?? FALLBACK_PROFILE;
 
-  const strategy = isCloudMode ? cloudStrategy : localStrategy;
+  const strategy = effectiveCloudMode ? cloudStrategy : localStrategy;
 
   const runCloudMutation = useCallback(
     async (task: () => Promise<void>, fallbackErrorMessage: string) => {
@@ -314,19 +378,10 @@ export function useSessionPersistence(
         await task();
         setSyncStatus('synced');
       } catch (err) {
-        setSyncStatus('error');
-        if (
-          err instanceof Error &&
-          (err.message.includes('Missing or insufficient permissions') ||
-            err.message.includes('Quota exceeded'))
-        ) {
-          setFatalError(err);
-          return;
-        }
-        setSyncError(fallbackErrorMessage);
+        activateLocalFallback(err, fallbackErrorMessage);
       }
     },
-    []
+    [activateLocalFallback]
   );
 
   const scheduleCloudStrategySave = useCallback(
@@ -345,27 +400,19 @@ export function useSessionPersistence(
           })
           .catch((err) => {
             pendingStrategyDirtyRef.current = false;
-            setSyncStatus('error');
-            if (
-              err instanceof Error &&
-              (err.message.includes('Missing or insufficient permissions') ||
-                err.message.includes('Quota exceeded'))
-            ) {
-              setFatalError(err);
-              return;
-            }
-            setSyncError(
-              'No se pudo guardar la estrategia en la nube. Intenta de nuevo.'
+            activateLocalFallback(
+              err,
+              'No se pudo guardar la estrategia en la nube.'
             );
           });
       }, STRATEGY_SAVE_DEBOUNCE_MS);
     },
-    [clearStrategyDebounce]
+    [activateLocalFallback, clearStrategyDebounce]
   );
 
   const handleSelectProfile = useCallback(
     (name: string) => {
-      if (!isCloudMode || !user) {
+      if (!effectiveCloudMode || !user) {
         if (localProfiles[name]) {
           setLocalCurrentProfileName(name);
         }
@@ -384,7 +431,7 @@ export function useSessionPersistence(
     [
       cloudActiveProfileId,
       cloudProfilesList,
-      isCloudMode,
+      effectiveCloudMode,
       localProfiles,
       runCloudMutation,
       user,
@@ -401,7 +448,7 @@ export function useSessionPersistence(
         return `El nombre del perfil no puede superar ${MAX_PROFILE_NAME_LENGTH} caracteres.`;
       }
 
-      const existingNames = isCloudMode
+      const existingNames = effectiveCloudMode
         ? cloudProfilesList.map((p) => p.name)
         : Object.keys(localProfiles);
 
@@ -417,7 +464,7 @@ export function useSessionPersistence(
         hasX2: true,
       };
 
-      if (!isCloudMode || !user) {
+      if (!effectiveCloudMode || !user) {
         setLocalProfiles((prev) => ({
           ...prev,
           [trimmed]: initialProfile,
@@ -439,7 +486,7 @@ export function useSessionPersistence(
     },
     [
       cloudProfilesList,
-      isCloudMode,
+      effectiveCloudMode,
       localProfiles,
       runCloudMutation,
       syncStatus,
@@ -449,7 +496,7 @@ export function useSessionPersistence(
 
   const handleDeleteProfile = useCallback(
     (name: string): string | null => {
-      if (!isCloudMode || !user) {
+      if (!effectiveCloudMode || !user) {
         const keys = Object.keys(localProfiles);
         if (keys.length <= 1) {
           return 'No puedes eliminar el último perfil disponible.';
@@ -484,7 +531,82 @@ export function useSessionPersistence(
       );
       return null;
     },
-    [cloudProfilesList, isCloudMode, localProfiles, runCloudMutation, user]
+    [
+      cloudProfilesList,
+      effectiveCloudMode,
+      localProfiles,
+      runCloudMutation,
+      user,
+    ]
+  );
+
+  const handleRenameProfile = useCallback(
+    (rawNewName: string): string | null => {
+      const trimmed = sanitizeProfileName(rawNewName);
+      if (!trimmed) {
+        return 'Ingresa un título válido para el perfil.';
+      }
+      if (rawNewName.trim().length > MAX_PROFILE_NAME_LENGTH) {
+        return `El título del perfil no puede superar ${MAX_PROFILE_NAME_LENGTH} caracteres.`;
+      }
+
+      if (trimmed === resolvedProfileName) {
+        return null;
+      }
+
+      const otherNames = effectiveCloudMode
+        ? cloudProfilesList
+            .filter((p) => p.id !== activeCloudRecord?.id)
+            .map((p) => p.name)
+        : Object.keys(localProfiles).filter((k) => k !== resolvedProfileName);
+
+      const duplicate = otherNames.some(
+        (k) => k.toLowerCase() === trimmed.toLowerCase()
+      );
+      if (duplicate) {
+        return 'Ya existe otro perfil con ese título.';
+      }
+
+      if (!effectiveCloudMode || !user) {
+        setLocalProfiles((prev) => {
+          const next: ProfilesMap = {};
+          for (const [key, val] of Object.entries(prev)) {
+            if (key === resolvedProfileName) {
+              next[trimmed] = val;
+            } else {
+              next[key] = val;
+            }
+          }
+          return next;
+        });
+        setLocalCurrentProfileName(trimmed);
+        return null;
+      }
+
+      if (syncStatus === 'loading' || !activeCloudRecord) {
+        return 'Espera un momento mientras cargan tus perfiles en la nube.';
+      }
+
+      const targetId = activeCloudRecord.id;
+      setCloudProfilesList((prev) =>
+        prev.map((p) => (p.id === targetId ? { ...p, name: trimmed } : p))
+      );
+      void runCloudMutation(
+        () => updateCloudProfileName(user.uid, targetId, trimmed),
+        'No se pudo cambiar el título del perfil en la nube.'
+      );
+      return null;
+    },
+    [
+      activeCloudRecord,
+      cloudProfilesList,
+      effectiveCloudMode,
+      localProfiles,
+      resolvedProfileName,
+      runCloudMutation,
+      syncStatus,
+      user,
+    ]
   );
 
   const handleAddChip = useCallback(
@@ -502,7 +624,7 @@ export function useSessionPersistence(
 
       const nextChips = [...currentProfile.chips, rounded].sort((a, b) => a - b);
 
-      if (!isCloudMode || !user) {
+      if (!effectiveCloudMode || !user) {
         setLocalProfiles((prev) => ({
           ...prev,
           [resolvedProfileName]: {
@@ -531,7 +653,7 @@ export function useSessionPersistence(
     [
       activeCloudRecord,
       currentProfile,
-      isCloudMode,
+      effectiveCloudMode,
       resolvedProfileName,
       runCloudMutation,
       user,
@@ -542,7 +664,7 @@ export function useSessionPersistence(
     (value: number) => {
       const nextChips = currentProfile.chips.filter((c) => c !== value);
 
-      if (!isCloudMode || !user) {
+      if (!effectiveCloudMode || !user) {
         setLocalProfiles((prev) => ({
           ...prev,
           [resolvedProfileName]: {
@@ -568,7 +690,7 @@ export function useSessionPersistence(
     [
       activeCloudRecord,
       currentProfile,
-      isCloudMode,
+      effectiveCloudMode,
       resolvedProfileName,
       runCloudMutation,
       user,
@@ -577,7 +699,7 @@ export function useSessionPersistence(
 
   const handleToggleHasX2 = useCallback(
     (hasX2: boolean) => {
-      if (!isCloudMode || !user) {
+      if (!effectiveCloudMode || !user) {
         setLocalProfiles((prev) => ({
           ...prev,
           [resolvedProfileName]: {
@@ -603,7 +725,7 @@ export function useSessionPersistence(
     [
       activeCloudRecord,
       currentProfile,
-      isCloudMode,
+      effectiveCloudMode,
       resolvedProfileName,
       runCloudMutation,
       user,
@@ -612,20 +734,37 @@ export function useSessionPersistence(
 
   const handleUpdateStrategy = useCallback(
     (patch: Partial<StrategyConfig>) => {
-      if (!isCloudMode || !user) {
-        setLocalStrategy((prev) => ({ ...prev, ...patch }));
+      const applyPatch = (prev: StrategyConfig): StrategyConfig => {
+        const merged = { ...prev, ...patch };
+        const maxLevels = Math.min(
+          50,
+          Math.max(5, Math.round(merged.maxLevels || 15))
+        );
+        const startLevel = Math.min(
+          maxLevels,
+          Math.max(1, Math.round(merged.startLevel || 1))
+        );
+        return {
+          ...merged,
+          maxLevels,
+          startLevel,
+        };
+      };
+
+      if (!effectiveCloudMode || !user) {
+        setLocalStrategy(applyPatch);
         return;
       }
 
       setCloudStrategy((prev) => {
-        const next = sanitizeStrategyForCloud({ ...prev, ...patch });
+        const next = sanitizeStrategyForCloud(applyPatch(prev));
         if (cloudSessionReadyRef.current) {
           scheduleCloudStrategySave(user.uid, next);
         }
         return next;
       });
     },
-    [isCloudMode, scheduleCloudStrategySave, user]
+    [effectiveCloudMode, scheduleCloudStrategySave, user]
   );
 
   const handleToggleTwoDozens = useCallback(
@@ -646,7 +785,7 @@ export function useSessionPersistence(
         };
       };
 
-      if (!isCloudMode || !user) {
+      if (!effectiveCloudMode || !user) {
         setLocalStrategy(transform);
         return;
       }
@@ -659,12 +798,12 @@ export function useSessionPersistence(
         return next;
       });
     },
-    [isCloudMode, scheduleCloudStrategySave, user]
+    [effectiveCloudMode, scheduleCloudStrategySave, user]
   );
 
   const handleResetStrategy = useCallback(() => {
     const resetCopy = { ...DEFAULT_STRATEGY };
-    if (!isCloudMode || !user) {
+    if (!effectiveCloudMode || !user) {
       setLocalStrategy(resetCopy);
       return;
     }
@@ -673,7 +812,7 @@ export function useSessionPersistence(
     if (cloudSessionReadyRef.current) {
       scheduleCloudStrategySave(user.uid, resetCopy);
     }
-  }, [isCloudMode, scheduleCloudStrategySave, user]);
+  }, [effectiveCloudMode, scheduleCloudStrategySave, user]);
 
   const clearSyncError = useCallback(() => {
     setSyncError(null);
@@ -686,10 +825,11 @@ export function useSessionPersistence(
     strategy,
     syncStatus,
     syncError,
-    isCloudLoading: isCloudMode && syncStatus === 'loading',
+    isCloudLoading: effectiveCloudMode && syncStatus === 'loading',
     clearSyncError,
     handleSelectProfile,
     handleCreateProfile,
+    handleRenameProfile,
     handleDeleteProfile,
     handleAddChip,
     handleRemoveChip,

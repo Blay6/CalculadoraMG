@@ -46,7 +46,8 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Entity Validation Blueprints (Safe for both create and update)
+    // Entity Validation Blueprints (Safe for both create and update,
+    // backward-compatible with legacy strategy documents)
     // ------------------------------------------------------------------
     function isValidStrategy(s) {
       return s is map &&
@@ -59,14 +60,16 @@ service cloud.firestore {
           'x2Presses',
           'twoDozensEnabled',
           'safeProfitEnabled',
-          'desiredProfitInput',
           'coverZeroEnabled',
           'zeroThresholdInput',
           'zeroPayoutInput'
         ]) &&
         s.keys().hasOnly([
           'maxLevels',
+          'startLevel',
           'initialBetInput',
+          'maxTotalRiskInput',
+          'riskBudgetMode',
           'oddsInput',
           'savedCustomOdds',
           'soloX2Enabled',
@@ -79,14 +82,17 @@ service cloud.firestore {
           'zeroPayoutInput'
         ]) &&
         s.maxLevels is int && s.maxLevels >= 5 && s.maxLevels <= 50 &&
+        (!('startLevel' in s) || (s.startLevel is int && s.startLevel >= 1 && s.startLevel <= s.maxLevels)) &&
         isShortString(s.initialBetInput, 32) &&
+        (!('maxTotalRiskInput' in s) || isShortString(s.maxTotalRiskInput, 32)) &&
+        (!('riskBudgetMode' in s) || (isShortString(s.riskBudgetMode, 16) && s.riskBudgetMode in ['cap_levels', 'fit_bet'])) &&
         isShortString(s.oddsInput, 32) &&
         isShortString(s.savedCustomOdds, 32) &&
         s.soloX2Enabled is bool &&
         s.x2Presses is int && s.x2Presses >= 1 && s.x2Presses <= 10 &&
         s.twoDozensEnabled is bool &&
         s.safeProfitEnabled is bool &&
-        isShortString(s.desiredProfitInput, 32) &&
+        (!('desiredProfitInput' in s) || isShortString(s.desiredProfitInput, 32)) &&
         s.coverZeroEnabled is bool &&
         isShortString(s.zeroThresholdInput, 32) &&
         isShortString(s.zeroPayoutInput, 32);
@@ -238,7 +244,9 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['chips', 'updatedAt']) ||
             // Action 2: Toggle x2 button availability
             incoming().diff(existing()).affectedKeys().hasOnly(['hasX2', 'updatedAt']) ||
-            // Action 3: Update profile name / settings
+            // Action 3: Rename profile title
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) ||
+            // Action 4: Update profile name and settings together
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'chips', 'hasX2', 'updatedAt'])
           ) &&
           exists(/databases/$(database)/documents/users/$(userId)) &&

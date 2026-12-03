@@ -1,8 +1,9 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Check, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type {
   ProfilesMap,
+  RiskBudgetMode,
   StrategyConfig,
   SyncStatus,
   TableProfile,
@@ -26,11 +27,13 @@ interface SidebarPanelProps {
   currentProfileName: string;
   currentProfile: TableProfile;
   strategy: StrategyConfig;
+  calculatedBaseBet: number | null;
   syncStatus: SyncStatus;
   isCloudLoading?: boolean;
   idPrefix?: string;
   onSelectProfile: (name: string) => void;
   onCreateProfile: (name: string) => string | null;
+  onRenameProfile: (newName: string) => string | null;
   onDeleteProfile: (name: string) => string | null;
   onAddChip: (value: number) => string | null;
   onRemoveChip: (value: number) => void;
@@ -85,11 +88,13 @@ export function SidebarPanel({
   currentProfileName,
   currentProfile,
   strategy,
+  calculatedBaseBet,
   syncStatus,
   isCloudLoading = false,
   idPrefix = 'desktop',
   onSelectProfile,
   onCreateProfile,
+  onRenameProfile,
   onDeleteProfile,
   onAddChip,
   onRemoveChip,
@@ -102,6 +107,9 @@ export function SidebarPanel({
   const [newProfileName, setNewProfileName] = useState('');
   const [profileError, setProfileError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [editingProfileTitle, setEditingProfileTitle] = useState(false);
+  const [renameInput, setRenameInput] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   const [newChipInput, setNewChipInput] = useState('');
   const [chipError, setChipError] = useState<string | null>(null);
@@ -109,6 +117,13 @@ export function SidebarPanel({
   const profileNames = Object.keys(profiles);
   const canDeleteProfile = profileNames.length > 1 && !isCloudLoading;
   const sortedChips = [...currentProfile.chips].sort((a, b) => a - b);
+  const effectiveStartLevel = Math.min(
+    strategy.maxLevels,
+    Math.max(1, Math.round(strategy.startLevel || 1))
+  );
+  const activeLevelsCount = strategy.maxLevels - effectiveStartLevel + 1;
+  const hasBudgetInput = (strategy.maxTotalRiskInput ?? '').trim() !== '';
+  const isAutoFitBetMode = hasBudgetInput && strategy.riskBudgetMode === 'fit_bet';
 
   const syncCaption =
     syncStatus === 'loading'
@@ -132,12 +147,48 @@ export function SidebarPanel({
     setProfileError(null);
     setNewProfileName('');
     setConfirmingDelete(false);
+    setEditingProfileTitle(false);
+    setRenameError(null);
   };
 
   const handleProfileKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       handleCreateProfile();
+    }
+  };
+
+  const handleStartRename = () => {
+    if (editingProfileTitle) {
+      setEditingProfileTitle(false);
+      setRenameError(null);
+      return;
+    }
+    setConfirmingDelete(false);
+    setProfileError(null);
+    setRenameError(null);
+    setRenameInput(currentProfileName);
+    setEditingProfileTitle(true);
+  };
+
+  const handleSaveRename = () => {
+    const err = onRenameProfile(renameInput);
+    if (err) {
+      setRenameError(err);
+      return;
+    }
+    setRenameError(null);
+    setEditingProfileTitle(false);
+  };
+
+  const handleRenameKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveRename();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setEditingProfileTitle(false);
+      setRenameError(null);
     }
   };
 
@@ -204,7 +255,7 @@ export function SidebarPanel({
             >
               Perfil activo
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <select
                 id={fid('profileSelect')}
                 value={currentProfileName}
@@ -212,7 +263,9 @@ export function SidebarPanel({
                 onChange={(e) => {
                   onSelectProfile(e.target.value);
                   setConfirmingDelete(false);
+                  setEditingProfileTitle(false);
                   setProfileError(null);
+                  setRenameError(null);
                 }}
                 className={inputBaseClass}
               >
@@ -224,6 +277,26 @@ export function SidebarPanel({
               </select>
               <motion.button
                 type="button"
+                disabled={isCloudLoading}
+                whileTap={
+                  !isCloudLoading && !prefersReducedMotion
+                    ? { scale: 0.94 }
+                    : undefined
+                }
+                transition={SPRING_TACTILE}
+                onClick={handleStartRename}
+                title="Modificar título del perfil actual"
+                aria-label="Modificar título del perfil actual"
+                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                  editingProfileTitle
+                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-300 hover:text-blue-600 dark:hover:border-blue-700 dark:hover:text-blue-400'
+                }`}
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+              </motion.button>
+              <motion.button
+                type="button"
                 disabled={!canDeleteProfile}
                 whileTap={
                   canDeleteProfile && !prefersReducedMotion
@@ -232,6 +305,8 @@ export function SidebarPanel({
                 }
                 transition={SPRING_TACTILE}
                 onClick={() => {
+                  setEditingProfileTitle(false);
+                  setRenameError(null);
                   setConfirmingDelete((prev) => !prev);
                   setProfileError(null);
                 }}
@@ -246,6 +321,62 @@ export function SidebarPanel({
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
               </motion.button>
             </div>
+
+            <MaterializedPanel show={editingProfileTitle && !isCloudLoading}>
+              <div className="mt-2.5 rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/25 p-2.5 space-y-2">
+                <label
+                  htmlFor={fid('renameProfileInput')}
+                  className="block text-[11px] font-medium text-blue-900 dark:text-blue-200"
+                >
+                  Editar título de «{currentProfileName}»
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id={fid('renameProfileInput')}
+                    type="text"
+                    maxLength={MAX_PROFILE_NAME_LENGTH}
+                    value={renameInput}
+                    onChange={(e) => {
+                      setRenameInput(e.target.value);
+                      if (renameError) setRenameError(null);
+                    }}
+                    onKeyDown={handleRenameKeyDown}
+                    placeholder="Nuevo título del perfil"
+                    className={`${inputBaseClass} py-1.5 text-xs`}
+                  />
+                  <motion.button
+                    type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                    transition={SPRING_TACTILE}
+                    onClick={handleSaveRename}
+                    title="Guardar nuevo título"
+                    aria-label="Guardar nuevo título"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                    transition={SPRING_TACTILE}
+                    onClick={() => {
+                      setEditingProfileTitle(false);
+                      setRenameError(null);
+                    }}
+                    title="Cancelar edición"
+                    aria-label="Cancelar edición"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </motion.button>
+                </div>
+                {renameError && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                    {renameError}
+                  </p>
+                )}
+              </div>
+            </MaterializedPanel>
 
             <MaterializedPanel show={confirmingDelete && canDeleteProfile}>
               <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
@@ -436,14 +567,66 @@ export function SidebarPanel({
         </div>
 
         <div className="mt-4 space-y-4">
-          {/* Slider táctil de niveles con Pointer Capture + Rubber-Banding + Momentum */}
+          {/* Slider táctil de niveles con flechas de precisión y rueda del mouse */}
           <FluidSlider
             id={fid('nivelMaxSlider')}
             label="Cantidad de niveles"
             min={5}
             max={50}
             value={strategy.maxLevels}
+            showPrecisionArrows
+            enableWheel
             onChange={(next) => onUpdateStrategy({ maxLevels: next })}
+            footer={
+              <p className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                Usa las flechas, escribe el número o gira la rueda del mouse para mover con precisión.
+              </p>
+            }
+          />
+
+          {/* Filtro para omitir zonas iniciales y calcular apuesta base desde N... */}
+          <FluidSlider
+            id={fid('startLevelSlider')}
+            label="Calcular apuesta base desde"
+            min={1}
+            max={strategy.maxLevels}
+            value={effectiveStartLevel}
+            formatValue={(v) => (v === 1 ? 'Zona 1 (todas)' : `Zona ${v}`)}
+            showPrecisionArrows
+            enableWheel
+            valuePrefix="N"
+            onChange={(next) => onUpdateStrategy({ startLevel: next })}
+            footer={
+              <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] leading-snug">
+                {effectiveStartLevel > 1 ? (
+                  <>
+                    <span className="text-amber-700 dark:text-amber-300">
+                      Omite{' '}
+                      <strong className="font-mono">
+                        N1–N{effectiveStartLevel - 1}
+                      </strong>
+                      ; calcula{' '}
+                      <strong className="font-mono">
+                        N{effectiveStartLevel}–N{strategy.maxLevels}
+                      </strong>{' '}
+                      ({activeLevelsCount}{' '}
+                      {activeLevelsCount === 1 ? 'nivel' : 'niveles'})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateStrategy({ startLevel: 1 })}
+                      className="shrink-0 font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Desde N1
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    También puedes dar clic directo en cualquier nivel (ej. N6) en la columna Nivel / Zona.
+                  </span>
+                )}
+              </div>
+            }
           />
 
           {/* Apuesta inicial y Cuota */}
@@ -459,13 +642,23 @@ export function SidebarPanel({
                 id={fid('apuestaInicial')}
                 type="text"
                 maxLength={MAX_STRATEGY_TEXT_LENGTH}
-                value={strategy.initialBetInput}
+                disabled={isAutoFitBetMode}
+                value={
+                  isAutoFitBetMode && calculatedBaseBet !== null
+                    ? formatCompactNumber(calculatedBaseBet)
+                    : strategy.initialBetInput
+                }
                 onChange={(e) =>
                   onUpdateStrategy({ initialBetInput: e.target.value })
                 }
                 placeholder="Ej. 10 o 1k"
                 className={`${inputBaseClass} font-mono tabular-nums`}
               />
+              {isAutoFitBetMode && (
+                <p className="mt-1 text-[11px] text-blue-600 dark:text-blue-400">
+                  Calculada según tu capital máximo
+                </p>
+              )}
             </div>
 
             <div>
@@ -496,6 +689,81 @@ export function SidebarPanel({
                 </p>
               )}
             </div>
+          </div>
+
+          {/* Dinero total a arriesgar (Presupuesto máximo) */}
+          <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor={fid('maxTotalRisk')}
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                Dinero total a arriesgar
+              </label>
+              {hasBudgetInput && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateStrategy({ maxTotalRiskInput: '' })}
+                  className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                >
+                  Quitar límite
+                </button>
+              )}
+            </div>
+
+            <input
+              id={fid('maxTotalRisk')}
+              type="text"
+              maxLength={MAX_STRATEGY_TEXT_LENGTH}
+              value={strategy.maxTotalRiskInput}
+              onChange={(e) =>
+                onUpdateStrategy({ maxTotalRiskInput: e.target.value })
+              }
+              placeholder="Opcional · Ej. 50k o 10000"
+              className={`${inputBaseClass} font-mono tabular-nums`}
+            />
+
+            <MaterializedPanel show={hasBudgetInput}>
+              <div className="pt-1 space-y-2">
+                <div
+                  role="radiogroup"
+                  aria-label="Modo de cálculo con capital máximo"
+                  className="grid grid-cols-2 gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-1"
+                >
+                  {(
+                    [
+                      { id: 'cap_levels', label: 'Limitar niveles' },
+                      { id: 'fit_bet', label: 'Ajustar apuesta base' },
+                    ] as { id: RiskBudgetMode; label: string }[]
+                  ).map((opt) => {
+                    const selected = strategy.riskBudgetMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() =>
+                          onUpdateStrategy({ riskBudgetMode: opt.id })
+                        }
+                        className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          selected
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {strategy.riskBudgetMode === 'fit_bet'
+                    ? `Calcula automáticamente la apuesta base máxima para cubrir N${effectiveStartLevel}–N${strategy.maxLevels} sin superar tu capital.`
+                    : `Mantiene tu apuesta base desde N${effectiveStartLevel} e indica hasta qué nivel alcanza tu capital.`}
+                </p>
+              </div>
+            </MaterializedPanel>
           </div>
 
           {/* Opciones de modo con Switches físicos y subpaneles materializados */}
@@ -544,7 +812,7 @@ export function SidebarPanel({
                     </p>
                   )}
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Desde N2, cada nivel multiplica la apuesta anterior por{' '}
+                    Desde N{Math.min(strategy.maxLevels, effectiveStartLevel + 1)}, cada nivel multiplica la apuesta anterior por{' '}
                     <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
                       ×{Math.pow(2, strategy.x2Presses)}
                     </span>{' '}
@@ -573,29 +841,8 @@ export function SidebarPanel({
                   onUpdateStrategy({ safeProfitEnabled: checked })
                 }
                 label="Modo Ganancia Segura"
+                description="Inicia con tu apuesta inicial base y recupera pérdidas asegurando ganancia positiva mínima."
               />
-
-              <MaterializedPanel show={strategy.safeProfitEnabled}>
-                <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800">
-                  <label
-                    htmlFor={fid('gananciaDeseada')}
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-                  >
-                    Ganancia deseada por ronda
-                  </label>
-                  <input
-                    id={fid('gananciaDeseada')}
-                    type="text"
-                    maxLength={MAX_STRATEGY_TEXT_LENGTH}
-                    value={strategy.desiredProfitInput}
-                    onChange={(e) =>
-                      onUpdateStrategy({ desiredProfitInput: e.target.value })
-                    }
-                    placeholder="Ej. 500 o 1k"
-                    className={`${inputBaseClass} font-mono tabular-nums`}
-                  />
-                </div>
-              </MaterializedPanel>
             </div>
 
             {/* Cubrir el Cero (Opcional, solo si el usuario lo activa) */}

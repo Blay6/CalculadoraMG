@@ -14,14 +14,16 @@ export const DEFAULT_PROFILES: ProfilesMap = {
 
 export const DEFAULT_STRATEGY: StrategyConfig = {
   maxLevels: 15,
+  startLevel: 1,
   initialBetInput: '1k',
+  maxTotalRiskInput: '',
+  riskBudgetMode: 'cap_levels',
   oddsInput: '2.0',
   savedCustomOdds: '2.0',
   soloX2Enabled: false,
   x2Presses: 1,
   twoDozensEnabled: false,
   safeProfitEnabled: false,
-  desiredProfitInput: '10',
   coverZeroEnabled: false,
   zeroThresholdInput: '1k',
   zeroPayoutInput: '35',
@@ -114,13 +116,46 @@ export function loadStrategyConfig(): StrategyConfig {
     if (!raw) return { ...DEFAULT_STRATEGY };
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_STRATEGY };
+    const maxLevels = Math.min(50, Math.max(5, Number(parsed.maxLevels) || 15));
+    const startLevel = Math.min(
+      maxLevels,
+      Math.max(1, Math.round(Number(parsed.startLevel) || 1))
+    );
     return {
-      ...DEFAULT_STRATEGY,
-      ...parsed,
-      maxLevels: Math.min(50, Math.max(5, Number(parsed.maxLevels) || 15)),
+      maxLevels,
+      startLevel,
+      initialBetInput:
+        typeof parsed.initialBetInput === 'string'
+          ? parsed.initialBetInput.slice(0, 32)
+          : DEFAULT_STRATEGY.initialBetInput,
+      maxTotalRiskInput:
+        typeof parsed.maxTotalRiskInput === 'string'
+          ? parsed.maxTotalRiskInput.slice(0, 32)
+          : '',
+      riskBudgetMode:
+        parsed.riskBudgetMode === 'fit_bet' ? 'fit_bet' : 'cap_levels',
+      oddsInput:
+        typeof parsed.oddsInput === 'string'
+          ? parsed.oddsInput.slice(0, 32)
+          : DEFAULT_STRATEGY.oddsInput,
+      savedCustomOdds:
+        typeof parsed.savedCustomOdds === 'string'
+          ? parsed.savedCustomOdds.slice(0, 32)
+          : DEFAULT_STRATEGY.savedCustomOdds,
+      soloX2Enabled: Boolean(parsed.soloX2Enabled),
       x2Presses: Math.min(10, Math.max(1, Number(parsed.x2Presses) || 1)),
+      twoDozensEnabled: Boolean(parsed.twoDozensEnabled),
+      safeProfitEnabled: Boolean(parsed.safeProfitEnabled),
       // Keep Cover Zero opt-in unless explicitly saved as true
       coverZeroEnabled: Boolean(parsed.coverZeroEnabled),
+      zeroThresholdInput:
+        typeof parsed.zeroThresholdInput === 'string'
+          ? parsed.zeroThresholdInput.slice(0, 32)
+          : DEFAULT_STRATEGY.zeroThresholdInput,
+      zeroPayoutInput:
+        typeof parsed.zeroPayoutInput === 'string'
+          ? parsed.zeroPayoutInput.slice(0, 32)
+          : DEFAULT_STRATEGY.zeroPayoutInput,
     };
   } catch {
     return { ...DEFAULT_STRATEGY };

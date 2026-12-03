@@ -9,11 +9,12 @@
    - No se puede cambiar `activeProfileId` hacia un perfil inexistente.
    - No se puede eliminar el perfil que sigue siendo `activeProfileId` tras el batch.
 3. **Inmutabilidad y timestamps del servidor**: `uid` y `createdAt` son inmutables tras la creación. `createdAt` (al crear) y `updatedAt` (al crear y actualizar) deben igualar `request.time`.
-4. **Cero campos fantasma y límites estrictos**:
-   - Todo documento y mapa anidado (`strategy`) valida `hasAll` y `hasOnly`.
-   - Toda cadena valida `.size()` (`name`: 1..60, inputs de estrategia: <= 32, IDs: 1..128 con regex `^[a-zA-Z0-9_\-]+$`).
+4. **Cero campos fantasma y límites estrictos (compatible con documentos antiguos y nuevos)**:
+   - Todo documento y mapa anidado (`strategy`) valida `hasAll` (campos obligatorios base) y `hasOnly` (lista cerrada de campos permitidos).
+   - Los campos `startLevel`, `maxTotalRiskInput`, `riskBudgetMode` y `desiredProfitInput` admiten ausencia en documentos antiguos, manteniendo su validación estricta de tipo, rango y tamaño cuando existen.
+   - Toda cadena valida `.size()` (`name`: 1..60, inputs de estrategia: <= 32, `riskBudgetMode` en `['cap_levels', 'fit_bet']`, IDs: 1..128 con regex `^[a-zA-Z0-9_\-]+$`).
    - `chips` está acotado a `0..30` números positivos (`<= 1_000_000_000`).
-   - `maxLevels` está en `[5, 50]` y `x2Presses` en `[1, 10]`.
+   - `maxLevels` está en `[5, 50]`, `startLevel` (si existe) está en `[1, maxLevels]` y `x2Presses` en `[1, 10]`.
 5. **Cero PII almacenada en Firestore**: No se persisten correos, teléfonos ni direcciones en Firestore; los datos de visualización de cuenta provienen únicamente de Firebase Auth.
 
 ## 2. The "Dirty Dozen" Payloads (Todos deben recibir `PERMISSION_DENIED`)
