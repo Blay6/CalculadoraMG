@@ -1,7 +1,16 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import type { ProfilesMap, StrategyConfig, TableProfile } from '../types';
+import type {
+  ProfilesMap,
+  StrategyConfig,
+  SyncStatus,
+  TableProfile,
+} from '../types';
+import {
+  MAX_PROFILE_NAME_LENGTH,
+  MAX_STRATEGY_TEXT_LENGTH,
+} from '../utils/cloudSync';
 import { formatCompactNumber, parseCompactNumber } from '../utils/martingaleEngine';
 import {
   REDUCED_CROSSFADE,
@@ -17,6 +26,8 @@ interface SidebarPanelProps {
   currentProfileName: string;
   currentProfile: TableProfile;
   strategy: StrategyConfig;
+  syncStatus: SyncStatus;
+  isCloudLoading?: boolean;
   idPrefix?: string;
   onSelectProfile: (name: string) => void;
   onCreateProfile: (name: string) => string | null;
@@ -74,6 +85,8 @@ export function SidebarPanel({
   currentProfileName,
   currentProfile,
   strategy,
+  syncStatus,
+  isCloudLoading = false,
   idPrefix = 'desktop',
   onSelectProfile,
   onCreateProfile,
@@ -94,8 +107,19 @@ export function SidebarPanel({
   const [chipError, setChipError] = useState<string | null>(null);
 
   const profileNames = Object.keys(profiles);
-  const canDeleteProfile = profileNames.length > 1;
+  const canDeleteProfile = profileNames.length > 1 && !isCloudLoading;
   const sortedChips = [...currentProfile.chips].sort((a, b) => a - b);
+
+  const syncCaption =
+    syncStatus === 'loading'
+      ? 'Cargando perfiles de tu cuenta…'
+      : syncStatus === 'saving'
+        ? 'Guardando en tu cuenta de Google…'
+        : syncStatus === 'synced'
+          ? 'Sincronizado con tu cuenta de Google'
+          : syncStatus === 'error'
+            ? 'Error de sincronización'
+            : 'Guardado en este dispositivo';
 
   const fid = (name: string) => `${idPrefix}-${name}`;
 
@@ -156,9 +180,20 @@ export function SidebarPanel({
     <aside className="flex flex-col gap-5">
       {/* Perfil de Sesión / Mesa */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-        <h2 className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 pb-3 border-b border-slate-100 dark:border-slate-800">
-          Perfil de sesión y mesa
-        </h2>
+        <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
+          <h2 className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            Perfil de sesión y mesa
+          </h2>
+          <p
+            className={`mt-1 text-xs ${
+              syncStatus === 'error'
+                ? 'text-rose-600 dark:text-rose-400 font-medium'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {syncCaption}
+          </p>
+        </div>
 
         <div className="mt-4 space-y-4">
           {/* Selector de perfil */}
@@ -173,6 +208,7 @@ export function SidebarPanel({
               <select
                 id={fid('profileSelect')}
                 value={currentProfileName}
+                disabled={isCloudLoading}
                 onChange={(e) => {
                   onSelectProfile(e.target.value);
                   setConfirmingDelete(false);
@@ -250,6 +286,8 @@ export function SidebarPanel({
               <input
                 id={fid('newProfileName')}
                 type="text"
+                maxLength={MAX_PROFILE_NAME_LENGTH}
+                disabled={isCloudLoading}
                 value={newProfileName}
                 onChange={(e) => {
                   setNewProfileName(e.target.value);
@@ -261,10 +299,15 @@ export function SidebarPanel({
               />
               <motion.button
                 type="button"
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                disabled={isCloudLoading}
+                whileTap={
+                  isCloudLoading || prefersReducedMotion
+                    ? undefined
+                    : { scale: 0.96 }
+                }
                 transition={SPRING_TACTILE}
                 onClick={handleCreateProfile}
-                className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
               >
                 Guardar
               </motion.button>
@@ -415,6 +458,7 @@ export function SidebarPanel({
               <input
                 id={fid('apuestaInicial')}
                 type="text"
+                maxLength={MAX_STRATEGY_TEXT_LENGTH}
                 value={strategy.initialBetInput}
                 onChange={(e) =>
                   onUpdateStrategy({ initialBetInput: e.target.value })
@@ -542,6 +586,7 @@ export function SidebarPanel({
                   <input
                     id={fid('gananciaDeseada')}
                     type="text"
+                    maxLength={MAX_STRATEGY_TEXT_LENGTH}
                     value={strategy.desiredProfitInput}
                     onChange={(e) =>
                       onUpdateStrategy({ desiredProfitInput: e.target.value })
@@ -577,6 +622,7 @@ export function SidebarPanel({
                     <input
                       id={fid('zeroThreshold')}
                       type="text"
+                      maxLength={MAX_STRATEGY_TEXT_LENGTH}
                       value={strategy.zeroThresholdInput}
                       onChange={(e) =>
                         onUpdateStrategy({ zeroThresholdInput: e.target.value })

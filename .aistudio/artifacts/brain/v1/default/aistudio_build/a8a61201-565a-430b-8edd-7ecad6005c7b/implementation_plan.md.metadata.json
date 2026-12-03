@@ -1,0 +1,6 @@
+{
+  "summary": "Plan de implementación para añadir inicio de sesión opcional con Google (Firebase Auth) y sincronización en la nube (Cloud Firestore) de perfiles de mesa y configuración de estrategia, usando únicamente perfiles en la nube al autenticarse.",
+  "updatedAt": "2026-12-03T01:27:36.231323316Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

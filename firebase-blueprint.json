@@ -1,0 +1,182 @@
+{
+  "entities": {
+    "StrategyConfig": {
+      "title": "StrategyConfig",
+      "description": "Configuración de estrategia Martingala sincronizada con la sesión del usuario.",
+      "type": "object",
+      "properties": {
+        "maxLevels": {
+          "type": "integer",
+          "description": "Cantidad de niveles de la progresión (5 a 50)."
+        },
+        "initialBetInput": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Texto de apuesta inicial base (ej. '10' o '1k')."
+        },
+        "oddsInput": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Texto de cuota/multiplicador (ej. '2.0')."
+        },
+        "savedCustomOdds": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Cuota personalizada recordada al alternar 2 docenas."
+        },
+        "soloX2Enabled": {
+          "type": "boolean",
+          "description": "Indica si se usa modo solo botón x2."
+        },
+        "x2Presses": {
+          "type": "integer",
+          "description": "Número de pulsaciones de x2 por nivel (1 a 10)."
+        },
+        "twoDozensEnabled": {
+          "type": "boolean",
+          "description": "Indica si está activo el modo 2 docenas/columnas."
+        },
+        "safeProfitEnabled": {
+          "type": "boolean",
+          "description": "Indica si está activo el modo ganancia segura."
+        },
+        "desiredProfitInput": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Texto de ganancia deseada por ronda."
+        },
+        "coverZeroEnabled": {
+          "type": "boolean",
+          "description": "Indica si está activa la cobertura opcional del cero."
+        },
+        "zeroThresholdInput": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Umbral de pérdida acumulada para cubrir el cero."
+        },
+        "zeroPayoutInput": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Pago del cero (1 a X)."
+        }
+      },
+      "required": [
+        "maxLevels",
+        "initialBetInput",
+        "oddsInput",
+        "savedCustomOdds",
+        "soloX2Enabled",
+        "x2Presses",
+        "twoDozensEnabled",
+        "safeProfitEnabled",
+        "desiredProfitInput",
+        "coverZeroEnabled",
+        "zeroThresholdInput",
+        "zeroPayoutInput"
+      ]
+    },
+    "UserSession": {
+      "title": "UserSession",
+      "description": "Documento privado de sesión en la nube del usuario autenticado con Google (sin PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID del propietario en Firebase Auth (inmutable)."
+        },
+        "activeProfileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID del perfil de mesa actualmente seleccionado."
+        },
+        "strategy": {
+          "type": "object",
+          "$ref": "#/entities/StrategyConfig",
+          "description": "Configuración de estrategia Martingala del usuario."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por el servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización establecida por el servidor."
+        }
+      },
+      "required": [
+        "uid",
+        "activeProfileId",
+        "strategy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TableProfileDoc": {
+      "title": "TableProfileDoc",
+      "description": "Perfil de mesa con denominaciones de fichas y disponibilidad del botón x2.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID del propietario en Firebase Auth (inmutable)."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Nombre visible del perfil de mesa."
+        },
+        "chips": {
+          "type": "array",
+          "description": "Lista ordenada de hasta 30 denominaciones numéricas positivas de fichas."
+        },
+        "hasX2": {
+          "type": "boolean",
+          "description": "Indica si la mesa cuenta con botón de duplicado x2."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por el servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización establecida por el servidor."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "chips",
+        "hasX2",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSession"
+      },
+      "description": "Estado de sesión y configuración de estrategia Martingala privado de cada usuario."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/TableProfileDoc"
+      },
+      "description": "Subcolección de perfiles de mesa (fichas y botón x2) pertenecientes al usuario."
+    }
+  }
+}

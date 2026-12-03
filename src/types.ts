@@ -2,6 +2,8 @@ export type RiskZone = 'extreme' | 'high' | 'medium' | 'low';
 
 export type ThemeMode = 'light' | 'dark';
 
+export type SyncStatus = 'local' | 'loading' | 'synced' | 'saving' | 'error';
+
 export interface TableProfile {
   chips: number[];
   hasX2: boolean;
