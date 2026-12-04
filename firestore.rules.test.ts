@@ -547,6 +547,14 @@ function runVerificationSuite(): void {
     'Rejects switching activeProfileId to non-existent profile'
   );
   assert(
+    rulesText.includes("(!('strategy' in data) || isValidStrategy(data.strategy))"),
+    'firestore.rules allows absent strategy on legacy profiles and validates it strictly when present'
+  );
+  assert(
+    rulesText.includes("incoming().diff(existing()).affectedKeys().hasOnly(['strategy', 'updatedAt'])"),
+    'firestore.rules allows updating per-profile strategy independently'
+  );
+  assert(
     !evaluateUserUpdate({
       auth: authUserA,
       userId: 'userA',

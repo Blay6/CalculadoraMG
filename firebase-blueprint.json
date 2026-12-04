@@ -158,6 +158,11 @@
           "type": "boolean",
           "description": "Indica si la mesa cuenta con botón de duplicado x2."
         },
+        "strategy": {
+          "type": "object",
+          "$ref": "#/entities/StrategyConfig",
+          "description": "Configuración de estrategia Martingala independiente por perfil de mesa (opcional en documentos antiguos)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

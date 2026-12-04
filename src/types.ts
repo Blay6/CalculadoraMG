@@ -9,6 +9,7 @@ export type RiskBudgetMode = 'cap_levels' | 'fit_bet';
 export interface TableProfile {
   chips: number[];
   hasX2: boolean;
+  strategy?: StrategyConfig;
 }
 
 export type ProfilesMap = Record<string, TableProfile>;

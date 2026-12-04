@@ -131,6 +131,7 @@ export async function bootstrapUserCloudSession(uid: string): Promise<void> {
       name: DEFAULT_CLOUD_PROFILE_NAME,
       chips: sanitizeChipsForCloud(defaultProfile.chips),
       hasX2: Boolean(defaultProfile.hasX2),
+      strategy: sanitizeStrategyForCloud(DEFAULT_STRATEGY),
       createdAt: now,
       updatedAt: now,
     });
@@ -159,6 +160,7 @@ export async function createCloudProfile(
       name: safeName,
       chips: sanitizeChipsForCloud(profile.chips),
       hasX2: Boolean(profile.hasX2),
+      strategy: sanitizeStrategyForCloud(profile.strategy ?? DEFAULT_STRATEGY),
       createdAt: now,
       updatedAt: now,
     });
@@ -260,6 +262,23 @@ export async function updateCloudProfileName(
   try {
     await updateDoc(doc(db, 'users', uid, 'profiles', profileId), {
       name: safeName,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, profilePath);
+  }
+}
+
+export async function updateCloudProfileStrategy(
+  uid: string,
+  profileId: string,
+  strategy: StrategyConfig
+): Promise<void> {
+  const profilePath = `users/${uid}/profiles/${profileId}`;
+
+  try {
+    await updateDoc(doc(db, 'users', uid, 'profiles', profileId), {
+      strategy: sanitizeStrategyForCloud(strategy),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

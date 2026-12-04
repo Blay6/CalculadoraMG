@@ -11,6 +11,7 @@
 3. **Inmutabilidad y timestamps del servidor**: `uid` y `createdAt` son inmutables tras la creación. `createdAt` (al crear) y `updatedAt` (al crear y actualizar) deben igualar `request.time`.
 4. **Cero campos fantasma y límites estrictos (compatible con documentos antiguos y nuevos)**:
    - Todo documento y mapa anidado (`strategy`) valida `hasAll` (campos obligatorios base) y `hasOnly` (lista cerrada de campos permitidos).
+   - Los perfiles en `/users/{userId}/profiles/{profileId}` admiten un campo opcional `strategy` (ausente en perfiles antiguos) validado estrictamente con `isValidStrategy` para aislar cambios por perfil de mesa entre pestañas.
    - Los campos `startLevel`, `maxTotalRiskInput`, `riskBudgetMode` y `desiredProfitInput` admiten ausencia en documentos antiguos, manteniendo su validación estricta de tipo, rango y tamaño cuando existen.
    - Toda cadena valida `.size()` (`name`: 1..60, inputs de estrategia: <= 32, `riskBudgetMode` en `['cap_levels', 'fit_bet']`, IDs: 1..128 con regex `^[a-zA-Z0-9_\-]+$`).
    - `chips` está acotado a `0..30` números positivos (`<= 1_000_000_000`).

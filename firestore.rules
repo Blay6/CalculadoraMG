@@ -153,6 +153,7 @@ service cloud.firestore {
           'name',
           'chips',
           'hasX2',
+          'strategy',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -162,6 +163,7 @@ service cloud.firestore {
         isNonEmptyString(data.name, 60) &&
         isValidChipsList(data.chips) &&
         data.hasX2 is bool &&
+        (!('strategy' in data) || isValidStrategy(data.strategy)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -246,7 +248,9 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['hasX2', 'updatedAt']) ||
             // Action 3: Rename profile title
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) ||
-            // Action 4: Update profile name and settings together
+            // Action 4: Update per-profile strategy configuration
+            incoming().diff(existing()).affectedKeys().hasOnly(['strategy', 'updatedAt']) ||
+            // Action 5: Update profile name and settings together
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'chips', 'hasX2', 'updatedAt'])
           ) &&
           exists(/databases/$(database)/documents/users/$(userId)) &&
