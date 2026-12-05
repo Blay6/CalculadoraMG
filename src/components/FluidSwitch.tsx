@@ -8,6 +8,7 @@ interface FluidSwitchProps {
   onChange: (checked: boolean) => void;
   label: string;
   description?: string;
+  disabled?: boolean;
 }
 
 export function FluidSwitch({
@@ -16,12 +17,13 @@ export function FluidSwitch({
   onChange,
   label,
   description,
+  disabled = false,
 }: FluidSwitchProps) {
   const prefersReducedMotion = useReducedMotion();
   const [pressed, setPressed] = useState(false);
 
   // Subtle iOS-style thumb stretch on pointer-down before release
-  const thumbWidth = pressed && !prefersReducedMotion ? 22 : 18;
+  const thumbWidth = !disabled && pressed && !prefersReducedMotion ? 22 : 18;
   const targetX = checked ? 40 - thumbWidth - 3 : 3;
 
   return (
@@ -30,12 +32,17 @@ export function FluidSwitch({
       type="button"
       role="switch"
       aria-checked={checked}
-      onPointerDown={() => setPressed(true)}
+      disabled={disabled}
+      onPointerDown={() => {
+        if (!disabled) setPressed(true);
+      }}
       onPointerUp={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
       onPointerCancel={() => setPressed(false)}
-      onClick={() => onChange(!checked)}
-      className="flex w-full items-start justify-between gap-3 text-left cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded-md"
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
+      className="flex w-full items-start justify-between gap-3 text-left cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded-md"
     >
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-slate-800 dark:text-slate-200 leading-snug">

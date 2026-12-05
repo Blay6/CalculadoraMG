@@ -16,7 +16,7 @@ import {
   useTransform,
   type AnimationPlaybackControls,
 } from 'motion/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, Unlock } from 'lucide-react';
 import { projectMomentum, rubberBand, SPRING_TACTILE } from '../utils/motionPresets';
 
 interface FluidSliderProps {
@@ -33,6 +33,9 @@ interface FluidSliderProps {
   enableWheel?: boolean;
   valuePrefix?: string;
   valueSuffix?: string;
+  disabled?: boolean;
+  locked?: boolean;
+  onToggleLock?: () => void;
 }
 
 interface VelocitySample {
@@ -56,7 +59,11 @@ export function FluidSlider({
   enableWheel = true,
   valuePrefix,
   valueSuffix,
+  disabled = false,
+  locked = false,
+  onToggleLock,
 }: FluidSliderProps) {
+  const isDisabled = disabled || locked;
   const prefersReducedMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -120,7 +127,7 @@ export function FluidSlider({
 
   // Mouse wheel ("ruedita") precision adjustment on hover
   useEffect(() => {
-    if (!enableWheel) return;
+    if (!enableWheel || isDisabled) return;
     const el = containerRef.current;
     if (!el) return;
 
@@ -141,7 +148,7 @@ export function FluidSlider({
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [enableWheel, min, max, clampValue, onChange]);
+  }, [enableWheel, isDisabled, min, max, clampValue, onChange]);
 
   const stopHoldRepeat = useCallback(() => {
     if (holdTimeoutRef.current !== null) {
@@ -156,18 +163,26 @@ export function FluidSlider({
 
   useEffect(() => stopHoldRepeat, [stopHoldRepeat]);
 
+  useEffect(() => {
+    if (isDisabled) {
+      stopHoldRepeat();
+    }
+  }, [isDisabled, stopHoldRepeat]);
+
   const stepBy = useCallback(
     (delta: number) => {
+      if (isDisabled) return;
       const next = clampValue(valueRef.current + delta);
       if (next !== valueRef.current) {
         lastCommittedRef.current = next;
         onChange(next);
       }
     },
-    [clampValue, onChange]
+    [clampValue, isDisabled, onChange]
   );
 
   const startHoldStep = (delta: number) => {
+    if (isDisabled) return;
     stopHoldRepeat();
     stepBy(delta);
     holdTimeoutRef.current = window.setTimeout(() => {
@@ -211,6 +226,7 @@ export function FluidSlider({
   };
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (isDisabled) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const track = trackRef.current;
     if (!track) return;
@@ -329,6 +345,7 @@ export function FluidSlider({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isDisabled) return;
     let next = value;
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
       next = Math.min(max, value + 1);
@@ -354,116 +371,184 @@ export function FluidSlider({
   return (
     <div
       ref={containerRef}
-      title={enableWheel ? 'Usa las flechas o la rueda del mouse para ajustar con precisión' : undefined}
-      className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 p-3.5 select-none"
+      title={
+        locked
+          ? 'Bloqueado con candado · Pulsa el candado para desbloquear'
+          : disabled
+            ? 'Control deshabilitado'
+            : enableWheel
+              ? 'Usa las flechas o la rueda del mouse para ajustar con precisión'
+              : undefined
+      }
+      className={`rounded-lg border p-3.5 select-none transition-colors ${
+        locked
+          ? 'border-amber-300/80 dark:border-amber-800/70 bg-amber-50/30 dark:bg-amber-950/15'
+          : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60'
+      }`}
     >
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <label
           id={`${id}-label`}
           htmlFor={id}
-          className="text-xs font-medium text-slate-700 dark:text-slate-300"
+          className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-snug"
         >
           {label}
         </label>
 
-        {headerRight ? (
-          headerRight
-        ) : showPrecisionArrows ? (
-          <div className="flex items-center gap-1">
-            <motion.button
-              type="button"
-              disabled={value <= min}
-              whileTap={
-                value > min && !prefersReducedMotion ? { scale: 0.92 } : undefined
-              }
-              transition={SPRING_TACTILE}
-              onPointerDown={(e) => {
-                if (e.button !== 0 && e.pointerType === 'mouse') return;
-                startHoldStep(-1);
-              }}
-              onPointerUp={stopHoldRepeat}
-              onPointerLeave={stopHoldRepeat}
-              onPointerCancel={stopHoldRepeat}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  stepBy(-1);
-                }
-              }}
-              aria-label={`Disminuir ${label.toLowerCase()}`}
-              title="Bajar 1 (mantén presionado para avanzar rápido)"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        <div className="flex items-center gap-1 shrink-0">
+          {headerRight ? (
+            headerRight
+          ) : showPrecisionArrows ? (
+            <div
+              className={`flex items-center gap-1 transition-opacity ${
+                isDisabled ? 'opacity-55' : ''
+              }`}
             >
-              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            </motion.button>
-
-            <div className="flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 h-7">
-              {valuePrefix && (
-                <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 select-none">
-                  {valuePrefix}
-                </span>
-              )}
-              <input
-                id={`${id}-number`}
-                type="number"
-                min={min}
-                max={max}
-                step={1}
-                aria-label={label}
-                value={value}
-                onChange={(e) => {
-                  const raw = parseInt(e.target.value, 10);
-                  if (Number.isNaN(raw)) return;
-                  onChange(clampValue(raw));
+              <motion.button
+                type="button"
+                disabled={isDisabled || value <= min}
+                whileTap={
+                  !isDisabled && value > min && !prefersReducedMotion
+                    ? { scale: 0.92 }
+                    : undefined
+                }
+                transition={SPRING_TACTILE}
+                onPointerDown={(e) => {
+                  if (isDisabled || (e.button !== 0 && e.pointerType === 'mouse'))
+                    return;
+                  startHoldStep(-1);
                 }}
-                className="w-8 bg-transparent text-center font-mono text-xs font-semibold tabular-nums text-blue-600 dark:text-blue-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              />
-              {valueSuffix && (
-                <span className="ml-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 select-none">
-                  {valueSuffix}
-                </span>
-              )}
-            </div>
+                onPointerUp={stopHoldRepeat}
+                onPointerLeave={stopHoldRepeat}
+                onPointerCancel={stopHoldRepeat}
+                onKeyDown={(e) => {
+                  if (isDisabled) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    stepBy(-1);
+                  }
+                }}
+                aria-label={`Disminuir ${label.toLowerCase()}`}
+                title={
+                  isDisabled
+                    ? 'Bloqueado con candado'
+                    : 'Bajar 1 (mantén presionado para avanzar rápido)'
+                }
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </motion.button>
 
+              <div className="flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 h-7">
+                {valuePrefix && (
+                  <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 select-none">
+                    {valuePrefix}
+                  </span>
+                )}
+                <input
+                  id={`${id}-number`}
+                  type="number"
+                  min={min}
+                  max={max}
+                  step={1}
+                  disabled={isDisabled}
+                  aria-label={label}
+                  value={value}
+                  onChange={(e) => {
+                    if (isDisabled) return;
+                    const raw = parseInt(e.target.value, 10);
+                    if (Number.isNaN(raw)) return;
+                    onChange(clampValue(raw));
+                  }}
+                  className="w-7 bg-transparent text-center font-mono text-xs font-semibold tabular-nums text-blue-600 dark:text-blue-400 focus:outline-none disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
+                {valueSuffix && (
+                  <span className="ml-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 select-none">
+                    {valueSuffix}
+                  </span>
+                )}
+              </div>
+
+              <motion.button
+                type="button"
+                disabled={isDisabled || value >= max}
+                whileTap={
+                  !isDisabled && value < max && !prefersReducedMotion
+                    ? { scale: 0.92 }
+                    : undefined
+                }
+                transition={SPRING_TACTILE}
+                onPointerDown={(e) => {
+                  if (isDisabled || (e.button !== 0 && e.pointerType === 'mouse'))
+                    return;
+                  startHoldStep(1);
+                }}
+                onPointerUp={stopHoldRepeat}
+                onPointerLeave={stopHoldRepeat}
+                onPointerCancel={stopHoldRepeat}
+                onKeyDown={(e) => {
+                  if (isDisabled) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    stepBy(1);
+                  }
+                }}
+                aria-label={`Aumentar ${label.toLowerCase()}`}
+                title={
+                  isDisabled
+                    ? 'Bloqueado con candado'
+                    : 'Subir 1 (mantén presionado para avanzar rápido)'
+                }
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </motion.button>
+            </div>
+          ) : (
+            <span className="font-mono text-sm font-semibold tabular-nums text-blue-600 dark:text-blue-400">
+              {formatValue(value)}
+            </span>
+          )}
+
+          {onToggleLock && (
             <motion.button
               type="button"
-              disabled={value >= max}
-              whileTap={
-                value < max && !prefersReducedMotion ? { scale: 0.92 } : undefined
-              }
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
               transition={SPRING_TACTILE}
-              onPointerDown={(e) => {
-                if (e.button !== 0 && e.pointerType === 'mouse') return;
-                startHoldStep(1);
-              }}
-              onPointerUp={stopHoldRepeat}
-              onPointerLeave={stopHoldRepeat}
-              onPointerCancel={stopHoldRepeat}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  stepBy(1);
-                }
-              }}
-              aria-label={`Aumentar ${label.toLowerCase()}`}
-              title="Subir 1 (mantén presionado para avanzar rápido)"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              onClick={onToggleLock}
+              aria-pressed={locked}
+              aria-label={
+                locked
+                  ? `Desbloquear ${label.toLowerCase()}`
+                  : `Bloquear ${label.toLowerCase()} con candado`
+              }
+              title={
+                locked
+                  ? `Candado activo en «${label}» · Pulsa para desbloquear`
+                  : `Activar candado en «${label}»`
+              }
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors cursor-pointer ${
+                locked
+                  ? 'border-amber-400/80 dark:border-amber-600 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 hover:bg-amber-200/80 dark:hover:bg-amber-900/70'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:border-blue-300 hover:text-blue-600 dark:hover:border-blue-700 dark:hover:text-blue-400'
+              }`}
             >
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              {locked ? (
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </motion.button>
-          </div>
-        ) : (
-          <span className="font-mono text-sm font-semibold tabular-nums text-blue-600 dark:text-blue-400">
-            {formatValue(value)}
-          </span>
-        )}
+          )}
+        </div>
       </div>
 
       <div
         id={id}
         ref={trackRef}
         role="slider"
-        tabIndex={0}
+        tabIndex={isDisabled ? -1 : 0}
+        aria-disabled={isDisabled}
         aria-labelledby={`${id}-label`}
         aria-valuemin={min}
         aria-valuemax={max}
@@ -474,13 +559,21 @@ export function FluidSlider({
         onPointerUp={(e) => finishDrag(e, false)}
         onPointerCancel={(e) => finishDrag(e, true)}
         onKeyDown={handleKeyDown}
-        className="relative flex h-9 w-full items-center touch-none cursor-grab active:cursor-grabbing focus-visible:outline-none group"
+        className={`relative flex h-9 w-full items-center touch-none focus-visible:outline-none group transition-opacity ${
+          isDisabled
+            ? 'opacity-50 cursor-not-allowed'
+            : 'cursor-grab active:cursor-grabbing'
+        }`}
       >
         {/* Rail */}
         <div className="relative h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
           <motion.div
             style={{ width: fillWidth }}
-            className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
+            className={`h-full rounded-full ${
+              locked
+                ? 'bg-amber-500 dark:bg-amber-500'
+                : 'bg-blue-600 dark:bg-blue-500'
+            }`}
           />
         </div>
 
@@ -488,16 +581,26 @@ export function FluidSlider({
         <motion.div
           style={{ x: thumbX, width: THUMB_SIZE, height: THUMB_SIZE }}
           animate={{
-            scale: isPressed && !prefersReducedMotion ? 1.12 : 1,
+            scale: !isDisabled && isPressed && !prefersReducedMotion ? 1.12 : 1,
           }}
           transition={SPRING_TACTILE}
-          className={`pointer-events-none absolute left-0 rounded-full border-2 border-white dark:border-slate-900 bg-blue-600 dark:bg-blue-500 shadow-sm group-focus-visible:ring-4 group-focus-visible:ring-blue-600/25 ${
-            isPressed ? 'ring-4 ring-blue-600/20 dark:ring-blue-400/25' : ''
+          className={`pointer-events-none absolute left-0 rounded-full border-2 border-white dark:border-slate-900 shadow-sm group-focus-visible:ring-4 group-focus-visible:ring-blue-600/25 ${
+            locked
+              ? 'bg-amber-500 dark:bg-amber-500'
+              : 'bg-blue-600 dark:bg-blue-500'
+          } ${
+            !isDisabled && isPressed
+              ? 'ring-4 ring-blue-600/20 dark:ring-blue-400/25'
+              : ''
           }`}
         />
       </div>
 
-      <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+      <div
+        className={`mt-1 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums transition-opacity ${
+          isDisabled ? 'opacity-55' : ''
+        }`}
+      >
         <span>{min}</span>
         <span>{Math.round((min + max) / 2)}</span>
         <span>{max}</span>

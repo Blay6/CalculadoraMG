@@ -47,6 +47,43 @@ export default function App() {
   const [zoneFilter, setZoneFilter] = useState<'all' | RiskZone>('all');
   const [activeLevel, setActiveLevel] = useState<number | null>(null);
   const [mobileConfigOpen, setMobileConfigOpen] = useState(false);
+  const [isMaxLevelsLocked, setIsMaxLevelsLocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('martingaleTabLockMaxLevels') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [isStartLevelLocked, setIsStartLevelLocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('martingaleTabLockStartLevel') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  // Sync per-tab padlock states independently per Chrome tab
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        'martingaleTabLockMaxLevels',
+        isMaxLevelsLocked ? '1' : '0'
+      );
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, [isMaxLevelsLocked]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        'martingaleTabLockStartLevel',
+        isStartLevelLocked ? '1' : '0'
+      );
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, [isStartLevelLocked]);
 
   // Sync theme class on <html> (remains local per device)
   useEffect(() => {
@@ -91,9 +128,30 @@ export default function App() {
   };
 
   const handleResetStrategy = () => {
-    resetPersistedStrategy();
+    resetPersistedStrategy({
+      maxLevels: isMaxLevelsLocked ? strategy.maxLevels : undefined,
+      startLevel: isStartLevelLocked ? strategy.startLevel : undefined,
+    });
     setZoneFilter('all');
     setActiveLevel(null);
+  };
+
+  const handleGuardedUpdateStrategy: typeof handleUpdateStrategy = (patch) => {
+    const nextPatch = { ...patch };
+    if (isMaxLevelsLocked) {
+      delete nextPatch.maxLevels;
+    }
+    if (isStartLevelLocked) {
+      delete nextPatch.startLevel;
+      if (
+        nextPatch.maxLevels !== undefined &&
+        nextPatch.maxLevels < strategy.startLevel
+      ) {
+        nextPatch.maxLevels = strategy.startLevel;
+      }
+    }
+    if (Object.keys(nextPatch).length === 0) return;
+    handleUpdateStrategy(nextPatch);
   };
 
   const handleToggleActiveLevel = (level: number) => {
@@ -107,7 +165,8 @@ export default function App() {
     if (syncError) clearSyncError();
   };
 
-  const handleSelectStartLevel = (level: number) => {
+  const handleSelectStartLevel = (level: number, bypassLock = false) => {
+    if (isStartLevelLocked && !bypassLock) return;
     const clamped = Math.min(
       strategy.maxLevels,
       Math.max(1, Math.round(level))
@@ -117,12 +176,22 @@ export default function App() {
     handleUpdateStrategy({ startLevel: nextStart });
   };
 
+  const handleToggleMaxLevelsLock = () => {
+    setIsMaxLevelsLocked((prev) => !prev);
+  };
+
+  const handleToggleStartLevelLock = () => {
+    setIsStartLevelLocked((prev) => !prev);
+  };
+
   const sidebarSharedProps = {
     profiles,
     currentProfileName,
     currentProfile,
     strategy,
     calculatedBaseBet: calculationResult.summary?.calculatedBaseBet ?? null,
+    isMaxLevelsLocked,
+    isStartLevelLocked,
     syncStatus,
     isCloudLoading,
     onSelectProfile: handleSelectProfile,
@@ -132,9 +201,11 @@ export default function App() {
     onAddChip: handleAddChip,
     onRemoveChip: handleRemoveChip,
     onToggleHasX2: handleToggleHasX2,
-    onUpdateStrategy: handleUpdateStrategy,
+    onUpdateStrategy: handleGuardedUpdateStrategy,
     onToggleTwoDozens: handleToggleTwoDozens,
     onResetStrategy: handleResetStrategy,
+    onToggleMaxLevelsLock: handleToggleMaxLevelsLock,
+    onToggleStartLevelLock: handleToggleStartLevelLock,
   };
 
   return (
@@ -191,13 +262,16 @@ export default function App() {
             <ResultsPanel
               result={calculationResult}
               strategy={strategy}
+              isStartLevelLocked={isStartLevelLocked}
               zoneFilter={zoneFilter}
               onChangeZoneFilter={setZoneFilter}
               activeLevel={activeLevel}
               onToggleActiveLevel={handleToggleActiveLevel}
               onClearActiveLevel={() => setActiveLevel(null)}
               onSelectStartLevel={handleSelectStartLevel}
-              onResetStartLevel={() => handleUpdateStrategy({ startLevel: 1 })}
+              onResetStartLevel={() =>
+                handleGuardedUpdateStrategy({ startLevel: 1 })
+              }
             />
           </div>
         </div>

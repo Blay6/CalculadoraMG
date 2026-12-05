@@ -1,6 +1,13 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
   ProfilesMap,
   RiskBudgetMode,
@@ -28,6 +35,8 @@ interface SidebarPanelProps {
   currentProfile: TableProfile;
   strategy: StrategyConfig;
   calculatedBaseBet: number | null;
+  isMaxLevelsLocked: boolean;
+  isStartLevelLocked: boolean;
   syncStatus: SyncStatus;
   isCloudLoading?: boolean;
   idPrefix?: string;
@@ -41,6 +50,8 @@ interface SidebarPanelProps {
   onUpdateStrategy: (patch: Partial<StrategyConfig>) => void;
   onToggleTwoDozens: (enabled: boolean) => void;
   onResetStrategy: () => void;
+  onToggleMaxLevelsLock: () => void;
+  onToggleStartLevelLock: () => void;
 }
 
 function MaterializedPanel({
@@ -89,6 +100,8 @@ export function SidebarPanel({
   currentProfile,
   strategy,
   calculatedBaseBet,
+  isMaxLevelsLocked,
+  isStartLevelLocked,
   syncStatus,
   isCloudLoading = false,
   idPrefix = 'desktop',
@@ -102,6 +115,8 @@ export function SidebarPanel({
   onUpdateStrategy,
   onToggleTwoDozens,
   onResetStrategy,
+  onToggleMaxLevelsLock,
+  onToggleStartLevelLock,
 }: SidebarPanelProps) {
   const prefersReducedMotion = useReducedMotion();
   const [newProfileName, setNewProfileName] = useState('');
@@ -567,19 +582,23 @@ export function SidebarPanel({
         </div>
 
         <div className="mt-4 space-y-4">
-          {/* Slider táctil de niveles con flechas de precisión y rueda del mouse */}
+          {/* Slider táctil de niveles con flechas de precisión, rueda del mouse y candado */}
           <FluidSlider
             id={fid('nivelMaxSlider')}
             label="Cantidad de niveles"
             min={5}
             max={50}
             value={strategy.maxLevels}
+            locked={isMaxLevelsLocked}
+            onToggleLock={onToggleMaxLevelsLock}
             showPrecisionArrows
             enableWheel
             onChange={(next) => onUpdateStrategy({ maxLevels: next })}
             footer={
               <p className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
-                Usa las flechas, escribe el número o gira la rueda del mouse para mover con precisión.
+                {isMaxLevelsLocked
+                  ? 'Candado activo: pulsa el candado para volver a modificar los niveles.'
+                  : 'Usa las flechas, escribe el número o gira la rueda del mouse para mover con precisión.'}
               </p>
             }
           />
@@ -591,6 +610,8 @@ export function SidebarPanel({
             min={1}
             max={strategy.maxLevels}
             value={effectiveStartLevel}
+            locked={isStartLevelLocked}
+            onToggleLock={onToggleStartLevelLock}
             formatValue={(v) => (v === 1 ? 'Zona 1 (todas)' : `Zona ${v}`)}
             showPrecisionArrows
             enableWheel
@@ -614,15 +635,18 @@ export function SidebarPanel({
                     </span>
                     <button
                       type="button"
+                      disabled={isStartLevelLocked}
                       onClick={() => onUpdateStrategy({ startLevel: 1 })}
-                      className="shrink-0 font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      className="shrink-0 font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed cursor-pointer"
                     >
                       Desde N1
                     </button>
                   </>
                 ) : (
                   <span className="text-slate-500 dark:text-slate-400">
-                    También puedes dar clic directo en cualquier nivel (ej. N6) en la columna Nivel / Zona.
+                    {isStartLevelLocked
+                      ? 'Candado activo: bloquea el control; usa doble clic en Nivel / Zona para cambiar el inicio.'
+                      : 'También puedes dar clic directo en cualquier nivel (ej. N6) en la columna Nivel / Zona.'}
                   </span>
                 )}
               </div>

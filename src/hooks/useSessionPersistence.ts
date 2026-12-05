@@ -967,9 +967,24 @@ export function useSessionPersistence(
     [applyStrategyTransform]
   );
 
-  const handleResetStrategy = useCallback(() => {
-    applyStrategyTransform(() => ({ ...DEFAULT_STRATEGY }));
-  }, [applyStrategyTransform]);
+  const handleResetStrategy = useCallback(
+    (preserved?: Partial<Pick<StrategyConfig, 'maxLevels' | 'startLevel'>>) => {
+      applyStrategyTransform(() => {
+        const base: StrategyConfig = { ...DEFAULT_STRATEGY };
+        if (preserved?.maxLevels !== undefined) {
+          base.maxLevels = preserved.maxLevels;
+        }
+        if (preserved?.startLevel !== undefined) {
+          base.startLevel = preserved.startLevel;
+          if (base.maxLevels < base.startLevel) {
+            base.maxLevels = base.startLevel;
+          }
+        }
+        return clampStrategyLevels(base, {});
+      });
+    },
+    [applyStrategyTransform]
+  );
 
   const clearSyncError = useCallback(() => {
     setSyncError(null);

@@ -1,6 +1,14 @@
 import { Fragment, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Flag, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Flag,
+  Lock,
+  X,
+} from 'lucide-react';
 import type {
   CalculatedLevelRow,
   CalculationResult,
@@ -24,12 +32,13 @@ import {
 interface ResultsPanelProps {
   result: CalculationResult;
   strategy: StrategyConfig;
+  isStartLevelLocked: boolean;
   zoneFilter: 'all' | RiskZone;
   onChangeZoneFilter: (filter: 'all' | RiskZone) => void;
   activeLevel: number | null;
   onToggleActiveLevel: (level: number) => void;
   onClearActiveLevel: () => void;
-  onSelectStartLevel: (level: number) => void;
+  onSelectStartLevel: (level: number, bypassLock?: boolean) => void;
   onResetStartLevel?: () => void;
 }
 
@@ -247,6 +256,7 @@ function ActionCellContent({
 export function ResultsPanel({
   result,
   strategy,
+  isStartLevelLocked,
   zoneFilter,
   onChangeZoneFilter,
   activeLevel,
@@ -422,17 +432,24 @@ export function ResultsPanel({
                       </>
                     )}
                   </button>
-                  {onResetStartLevel && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHideSkipped(false);
-                        onResetStartLevel();
-                      }}
-                      className="font-semibold text-amber-900 dark:text-amber-200 hover:underline cursor-pointer whitespace-nowrap"
-                    >
-                      Volver a N1
-                    </button>
+                  {isStartLevelLocked ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      <span>Inicio bloqueado</span>
+                    </span>
+                  ) : (
+                    onResetStartLevel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHideSkipped(false);
+                          onResetStartLevel();
+                        }}
+                        className="font-semibold text-amber-900 dark:text-amber-200 hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        Volver a N1
+                      </button>
+                    )
                   )}
                 </div>
               </div>
@@ -693,7 +710,23 @@ export function ResultsPanel({
             </div>
 
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              Pulsa un nivel en <strong className="font-medium text-slate-700 dark:text-slate-300">Nivel / Zona</strong> para calcular desde ahí · Pulsa otra columna para seguimiento
+              {isStartLevelLocked ? (
+                <>
+                  Candado activo ·{' '}
+                  <strong className="font-medium text-slate-700 dark:text-slate-300">
+                    Doble clic
+                  </strong>{' '}
+                  en Nivel / Zona para cambiar inicio · Un clic para seguimiento
+                </>
+              ) : (
+                <>
+                  Pulsa un nivel en{' '}
+                  <strong className="font-medium text-slate-700 dark:text-slate-300">
+                    Nivel / Zona
+                  </strong>{' '}
+                  para calcular desde ahí · Pulsa otra columna para seguimiento
+                </>
+              )}
             </span>
           </div>
         )}
@@ -814,27 +847,52 @@ export function ResultsPanel({
                         onPointerCancel={() => setPressedLevel(null)}
                         onClick={() => {
                           if (row.isSkipped) {
-                            onSelectStartLevel(row.level);
+                            if (!isStartLevelLocked) {
+                              onSelectStartLevel(row.level);
+                            }
                           } else {
                             onToggleActiveLevel(row.level);
                           }
                         }}
+                        onDoubleClick={() => {
+                          if (row.isSkipped && isStartLevelLocked) {
+                            onSelectStartLevel(row.level, true);
+                          }
+                        }}
                         className={`cursor-pointer select-none transition-colors duration-100 ${rowSurfaceClass}`}
                       >
-                        {/* Columna Nivel / Zona: botón interactivo directo para iniciar cálculo desde este nivel */}
+                        {/* Columna Nivel / Zona: clic (o doble clic con candado) para iniciar cálculo desde este nivel */}
                         <td
                           className={`sticky left-0 z-10 border-b border-r border-slate-200/80 dark:border-slate-800 px-2.5 py-2 align-top whitespace-nowrap transition-colors duration-100 ${stickySurfaceClass}`}
                         >
                           <button
                             type="button"
                             onClick={(e) => {
+                              if (isStartLevelLocked) {
+                                // Single click while locked: protect startLevel; active rows toggle tracking
+                                if (row.isSkipped) {
+                                  e.stopPropagation();
+                                }
+                                return;
+                              }
                               e.stopPropagation();
                               onSelectStartLevel(row.level);
                             }}
+                            onDoubleClick={(e) => {
+                              if (!isStartLevelLocked) return;
+                              e.stopPropagation();
+                              onSelectStartLevel(row.level, true);
+                            }}
                             title={
-                              row.isStartLevel && effectiveStartLevel > 1
-                                ? 'Inicio actual · Pulsa de nuevo para volver a N1'
-                                : `Pulsa para calcular desde N${row.level} en adelante`
+                              isStartLevelLocked
+                                ? row.isStartLevel && effectiveStartLevel > 1
+                                  ? 'Candado activo · Doble clic para volver a N1'
+                                  : row.isSkipped
+                                    ? `Candado activo · Doble clic para calcular desde N${row.level}`
+                                    : `Candado activo · Doble clic para calcular desde N${row.level} · Un clic para seguimiento`
+                                : row.isStartLevel && effectiveStartLevel > 1
+                                  ? 'Inicio actual · Pulsa de nuevo para volver a N1'
+                                  : `Pulsa para calcular desde N${row.level} en adelante`
                             }
                             className={`group/lvl w-full text-left rounded-md px-2 py-1.5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
                               row.isStartLevel && effectiveStartLevel > 1
@@ -868,7 +926,7 @@ export function ResultsPanel({
                                 </span>
                               ) : (
                                 <span className="text-[10px] font-medium text-blue-600/0 group-hover/lvl:text-blue-600 dark:group-hover/lvl:text-blue-400 transition-colors">
-                                  Desde aquí
+                                  {isStartLevelLocked ? '2× clic' : 'Desde aquí'}
                                 </span>
                               )}
                             </div>
@@ -903,11 +961,23 @@ export function ResultsPanel({
                               —
                             </td>
                             <td className="border-b border-slate-200/80 dark:border-slate-800 px-3.5 py-3 align-middle text-xs text-slate-500 dark:text-slate-400">
-                              Sin apuesta · Pulsa{' '}
-                              <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
-                                N{row.level}
-                              </span>{' '}
-                              para calcular desde este nivel
+                              {isStartLevelLocked ? (
+                                <>
+                                  Sin apuesta · Doble clic en{' '}
+                                  <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
+                                    N{row.level}
+                                  </span>{' '}
+                                  para calcular desde este nivel
+                                </>
+                              ) : (
+                                <>
+                                  Sin apuesta · Pulsa{' '}
+                                  <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
+                                    N{row.level}
+                                  </span>{' '}
+                                  para calcular desde este nivel
+                                </>
+                              )}
                             </td>
                           </>
                         ) : (
